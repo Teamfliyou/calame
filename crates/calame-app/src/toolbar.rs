@@ -863,7 +863,8 @@ fn grafcet_hint(kind: GrafcetKind) -> &'static str {
         GrafcetKind::Action => t("grafcet-action-hint"),
         GrafcetKind::Jump => t("grafcet-jump-hint"),
         GrafcetKind::Link | GrafcetKind::Arrow => t("grafcet-link-hint"),
-        GrafcetKind::Or | GrafcetKind::And => t("grafcet-bar-hint"),
+        GrafcetKind::Or => t("grafcet-or-hint"),
+        GrafcetKind::And => t("grafcet-and-hint"),
     }
 }
 
@@ -883,6 +884,7 @@ fn grafcet_choices(ui: &mut Ui, tools: &mut ToolSettings) {
         }
     }
     caption(ui, grafcet_hint(tools.grafcet));
+    caption(ui, t("grafcet-tap-hint"));
 }
 
 /// Palette flottante de l'outil Grafcet, à la place de la bulle de réglages quand elle est fermée.

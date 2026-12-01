@@ -4,17 +4,19 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use calame_core::background::{paper_rect, PAGE_HEIGHT, PAGE_WIDTH};
+use calame_core::formula;
 use calame_core::grafcet::{self, Anchor, Prim};
 use calame_core::{
-    snap, AssetId, Background, BrushKind, Color, Edge, GrafcetKind, GrafcetSymbol, Handle, History,
-    ImageBox, Instrument, InstrumentKind, Item, Page, Point2, Rect2, Similarity, Stroke,
-    StrokePoint, TextBox, UNITS_PER_MM,
+    snap, ActionText, Activation, AssetId, Background, BrushKind, Color, Edge, GrafcetKind,
+    GrafcetSymbol, Handle, History, ImageBox, Instrument, InstrumentKind, Item, Page, Point2,
+    Rect2, Similarity, Stroke, StrokePoint, TextBox, UNITS_PER_MM,
 };
 use calame_shapes::{recognize_stroke, Recognized, ShapeKind};
 use egui::epaint::{TextShape, Vertex};
 use egui::{Color32, FontId, Mesh, Painter, Pos2, Rect, Sense, Shape, Vec2};
 use uuid::Uuid;
 
+use crate::grafcet_editor::{self, Fields, Outcome};
 use crate::instruments_ui;
 use crate::render_cache::{RenderCache, SMOOTHING};
 use crate::theme;
@@ -64,6 +66,16 @@ enum InstrumentOp {
     Handle(Handle),
 }
 
+/// Un appui bref et immobile : sur un symbole de grafcet il ouvre sa saisie, et juste après une
+/// saisie il la referme sans laisser de point.
+#[derive(Clone, Copy)]
+struct Tap {
+    /// Symbole touché.
+    target: Option<Uuid>,
+    start: Pos2,
+    since: Instant,
+}
+
 enum Gesture {
     None,
     Draw {
@@ -75,6 +87,8 @@ enum Gesture {
         last_move: Instant,
         /// Forme reconnue pendant un maintien immobile, qui remplacera le trait au relâchement.
         snapped: Option<Recognized>,
+        /// `Some` tant que ce trait peut encore être un simple toucher sur un grafcet.
+        tap: Option<Tap>,
         source: Source,
     },
     Instrument {
@@ -137,22 +151,49 @@ struct TextEdit {
     angle: f32,
     /// Vrai avant la première image, pour donner le focus au champ.
     fresh: bool,
-    /// `Some` si l'on saisit le texte d'un symbole de grafcet, déjà posé sur la page.
-    symbol: Option<GrafcetSymbol>,
 }
 
-impl TextEdit {
-    fn for_symbol(symbol: GrafcetSymbol) -> Self {
+/// Symbole de grafcet en cours de saisie, déjà posé sur la page.
+struct SymbolEdit {
+    symbol: GrafcetSymbol,
+    fields: Fields,
+}
+
+impl SymbolEdit {
+    fn new(symbol: GrafcetSymbol) -> Self {
+        let (text, condition, activation) = if symbol.kind == GrafcetKind::Action {
+            let action = ActionText::parse(&symbol.text);
+            (action.label, action.condition, action.activation)
+        } else {
+            (symbol.text.clone(), String::new(), Activation::Continuous)
+        };
         Self {
-            id: Some(symbol.id),
-            pos: symbol.text_origin(),
-            text: symbol.text.clone(),
-            font_size: symbol.font_size * symbol.scale,
-            color: symbol.color,
-            angle: 0.0,
-            fresh: true,
-            symbol: Some(symbol),
+            fields: Fields {
+                kind: symbol.kind,
+                text,
+                condition,
+                activation,
+                fresh: true,
+            },
+            symbol,
         }
+    }
+
+    /// Le symbole tel qu'il serait validé maintenant.
+    fn result(&self) -> GrafcetSymbol {
+        let text = if self.fields.kind == GrafcetKind::Action {
+            ActionText {
+                label: self.fields.text.clone(),
+                condition: self.fields.condition.clone(),
+                activation: self.fields.activation,
+            }
+            .compose()
+        } else {
+            self.fields.text.trim().to_owned()
+        };
+        let mut symbol = self.symbol.clone();
+        symbol.set_text(text);
+        symbol
     }
 }
 
@@ -179,6 +220,7 @@ pub struct Canvas {
     gesture: Gesture,
     selection: HashSet<Uuid>,
     text_edit: Option<TextEdit>,
+    symbol_edit: Option<SymbolEdit>,
     last_tool: Tool,
     /// Règle, équerre, rapporteur et compas posés sur la page (non enregistrés avec elle).
     pub instruments: Vec<Instrument>,
@@ -206,6 +248,7 @@ impl Default for Canvas {
             gesture: Gesture::None,
             selection: HashSet::new(),
             text_edit: None,
+            symbol_edit: None,
             last_tool: Tool::Pen,
             instruments: Vec::new(),
             active_instrument: None,
@@ -245,6 +288,11 @@ const PLACED_IMAGE_MAX_WIDTH: f32 = PAGE_WIDTH * 0.9;
 const PASTED_TEXT_MAX_WIDTH: f32 = PAGE_WIDTH * 0.85;
 /// Distance à partir de laquelle un trait commençant près d'un bord s'y accroche, en pixels d'écran.
 const SNAP_PX: f32 = 16.0;
+/// Un appui est un toucher s'il dure moins que cela et ne bouge pas davantage (pixels d'écran).
+const TAP_TIME: Duration = Duration::from_millis(500);
+const TAP_SLOP_PX: f32 = 8.0;
+/// Marge de toucher autour d'un symbole de grafcet, en pixels d'écran.
+const TAP_REACH_PX: f32 = 16.0;
 /// Durée d'immobilité du stylet, trait posé, qui déclenche la reconnaissance de forme.
 const HOLD_DELAY: Duration = Duration::from_millis(600);
 /// Déplacement toléré pendant le maintien, en pixels d'écran.
@@ -494,6 +542,7 @@ impl Canvas {
         self.detect_hold();
         self.paint(ui, &response, rect, &cx, backdrop);
         self.text_editor(ui, origin, &mut cx);
+        self.symbol_editor(ui, rect, &mut cx);
 
         if !matches!(self.gesture, Gesture::None) {
             ui.ctx().request_repaint();
@@ -664,7 +713,7 @@ impl Canvas {
 
     fn on_down(&mut self, source: Source, pos: Pos2, pressure: f32, origin: Pos2, cx: &mut Cx<'_>) {
         // Toucher la page valide un texte en cours de saisie.
-        let typing_symbol = self.text_edit.as_ref().is_some_and(|e| e.symbol.is_some());
+        let typing_symbol = self.symbol_edit.is_some();
         self.commit_text(cx);
         let p = self.view.to_page(origin, pos);
         // En mode A4, on n'écrit pas sur le bureau, hors de la feuille.
@@ -691,12 +740,19 @@ impl Canvas {
                         pressure,
                         tilt: None,
                     });
+                    let target = self.symbol_at(cx.page, p, true).map(|g| g.id);
+                    let tap = (typing_symbol || target.is_some()).then(|| Tap {
+                        target,
+                        start: pos,
+                        since: Instant::now(),
+                    });
                     self.gesture = Gesture::Draw {
                         stroke,
                         lock,
                         anchor: p,
                         last_move: Instant::now(),
                         snapped: None,
+                        tap,
                         source,
                     };
                 }
@@ -727,10 +783,7 @@ impl Canvas {
             }
             Tool::Grafcet => {
                 self.selection.clear();
-                // Le clic qui valide une saisie ne pose pas un nouveau symbole.
-                if !typing_symbol {
-                    self.grafcet_down(source, p, cx);
-                }
+                self.grafcet_down(source, p, typing_symbol, cx);
             }
             Tool::Pipette => {
                 let reach = 4.0 / self.view.zoom;
@@ -829,18 +882,24 @@ impl Canvas {
         };
     }
 
-    /// Symbole à texte sous `p` : un clic dessus modifie son texte.
-    fn symbol_at(&self, page: &Page, p: Point2) -> Option<GrafcetSymbol> {
-        let reach = 2.0 / self.view.zoom;
-        page.items.iter().rev().find_map(|item| match item {
-            Item::Grafcet(g) if g.kind.has_text() && item.hit(p, reach) => Some(g.clone()),
-            _ => None,
-        })
+    /// Symbole à texte que désigne un toucher en `p` ; avec `links`, une liaison désigne sa
+    /// transition.
+    fn symbol_at(&self, page: &Page, p: Point2, links: bool) -> Option<GrafcetSymbol> {
+        let reach = TAP_REACH_PX / self.view.zoom;
+        grafcet::tap_target(&page.items, p, reach, links).cloned()
     }
 
-    fn grafcet_down(&mut self, source: Source, p: Point2, cx: &mut Cx<'_>) {
+    /// Ouvre la saisie du symbole `id`.
+    fn edit_symbol(&mut self, page: &Page, id: Uuid) {
+        if let Some(Item::Grafcet(symbol)) = page.item(id) {
+            self.symbol_edit = Some(SymbolEdit::new(symbol.clone()));
+        }
+    }
+
+    fn grafcet_down(&mut self, source: Source, p: Point2, typing: bool, cx: &mut Cx<'_>) {
         let kind = cx.tools.grafcet;
         if !kind.is_point() {
+            // Toucher ou glisser : on le saura au relâchement.
             self.gesture = Gesture::GrafcetLine {
                 kind,
                 from: p,
@@ -849,8 +908,12 @@ impl Canvas {
             };
             return;
         }
-        if let Some(existing) = self.symbol_at(cx.page, p) {
-            self.text_edit = Some(TextEdit::for_symbol(existing));
+        if let Some(existing) = self.symbol_at(cx.page, p, false) {
+            self.symbol_edit = Some(SymbolEdit::new(existing));
+            return;
+        }
+        // Le clic qui valide une saisie ne pose pas un nouveau symbole.
+        if typing {
             return;
         }
         let mut symbols = grafcet::place(kind, p, &cx.page.items, cx.tools.color);
@@ -861,7 +924,44 @@ impl Canvas {
         let typed = symbols.last().filter(|s| !s.kind.is_step()).cloned();
         cx.history
             .add_items(cx.page, symbols.into_iter().map(Item::Grafcet).collect());
-        self.text_edit = typed.map(TextEdit::for_symbol);
+        self.symbol_edit = typed.map(SymbolEdit::new);
+    }
+
+    /// Fin d'un geste avec un outil de tracé du grafcet.
+    fn grafcet_up(&mut self, kind: GrafcetKind, from: Point2, to: Point2, cx: &mut Cx<'_>) {
+        let bar = matches!(kind, GrafcetKind::Or | GrafcetKind::And);
+        let tapped = from.distance(to) * self.view.zoom <= TAP_SLOP_PX;
+        let build = if tapped {
+            let build = grafcet::bar_tap(kind, from, &cx.page.items, cx.tools.color);
+            if build.is_none() && !bar {
+                self.symbol_edit = self.symbol_at(cx.page, from, false).map(SymbolEdit::new);
+            }
+            build
+        } else {
+            grafcet::bar_drag(kind, from, to, &cx.page.items, cx.tools.color)
+        };
+        let Some(mut build) = build else {
+            return;
+        };
+        for symbol in build.add.iter_mut().chain(&mut build.replace) {
+            measure_symbol(cx.painter, symbol);
+        }
+        // Un seul « Annuler » retire toute la construction : les ajouts suivent le dernier
+        // symbole remplacé.
+        let added = build.add.into_iter().map(Item::Grafcet);
+        if build.replace.is_empty() {
+            cx.history.add_items(cx.page, added.collect());
+        } else {
+            let mut replacements: HashMap<Uuid, Vec<Item>> = build
+                .replace
+                .into_iter()
+                .map(|g| (g.id, vec![Item::Grafcet(g)]))
+                .collect();
+            if let Some(list) = replacements.values_mut().next() {
+                list.extend(added);
+            }
+            cx.history.replace_items(cx.page, replacements);
+        }
     }
 
     fn text_down(&mut self, p: Point2, cx: &mut Cx<'_>) {
@@ -879,7 +979,6 @@ impl Canvas {
                 color: t.color,
                 angle: t.angle,
                 fresh: true,
-                symbol: None,
             },
             None => TextEdit {
                 id: None,
@@ -889,7 +988,6 @@ impl Canvas {
                 color: cx.tools.color,
                 angle: 0.0,
                 fresh: true,
-                symbol: None,
             },
         });
     }
@@ -906,8 +1004,12 @@ impl Canvas {
                 anchor,
                 last_move,
                 snapped,
+                tap,
                 ..
             } => {
+                if tap.is_some_and(|t| t.start.distance(pos) > TAP_SLOP_PX) {
+                    *tap = None;
+                }
                 // Une forme déjà reconnue pendant le maintien fige le trait jusqu'au relâchement.
                 if snapped.is_some() {
                     return;
@@ -1004,18 +1106,20 @@ impl Canvas {
     fn on_up(&mut self, cx: &mut Cx<'_>) {
         match std::mem::replace(&mut self.gesture, Gesture::None) {
             Gesture::None | Gesture::Instrument { .. } => {}
-            Gesture::GrafcetLine { kind, from, to, .. } => {
-                let line = grafcet::line_symbol(kind, from, to, &cx.page.items, cx.tools.color);
-                if let Some(line) = line {
-                    cx.history.add_item(cx.page, Item::Grafcet(line));
-                }
-            }
+            Gesture::GrafcetLine { kind, from, to, .. } => self.grafcet_up(kind, from, to, cx),
             Gesture::Draw {
                 stroke,
                 lock,
                 snapped,
+                tap,
                 ..
             } => {
+                if let Some(tap) = tap.filter(|t| t.since.elapsed() <= TAP_TIME) {
+                    if let Some(id) = tap.target {
+                        self.edit_symbol(cx.page, id);
+                    }
+                    return;
+                }
                 // Avec « formes automatiques », chaque trait est reconnu au relâchement ; sinon
                 // seulement celui qu'un maintien a déjà reconnu. Le trait d'origine est ajouté
                 // d'abord, la correction ensuite : un seul « Annuler » le retrouve.
@@ -1078,23 +1182,15 @@ impl Canvas {
 
     // ---- Texte --------------------------------------------------------------------------
 
-    /// Valide le texte en cours de saisie : nouveau, modifié ou supprimé s'il est vide.
+    /// Valide la saisie en cours : texte nouveau, modifié ou supprimé s'il est vide, ou symbole de
+    /// grafcet.
     fn commit_text(&mut self, cx: &mut Cx<'_>) {
+        if let Some(edit) = self.symbol_edit.take() {
+            commit_symbol(edit, cx);
+        }
         let Some(edit) = self.text_edit.take() else {
             return;
         };
-        if let Some(mut symbol) = edit.symbol {
-            // Un symbole garde sa place même sans texte.
-            symbol.set_text(edit.text.trim().to_owned());
-            measure_symbol(cx.painter, &mut symbol);
-            let id = symbol.id;
-            let item = Item::Grafcet(symbol);
-            if cx.page.item(id).is_some_and(|old| *old != item) {
-                cx.history
-                    .replace_items(cx.page, HashMap::from([(id, vec![item])]));
-            }
-            return;
-        }
         let empty = edit.text.trim().is_empty();
         match (edit.id, empty) {
             (None, true) => {}
@@ -1141,17 +1237,10 @@ impl Canvas {
             .fixed_pos(screen)
             .order(egui::Order::Foreground)
             .show(ui.ctx(), |ui| {
-                // Dans un grafcet, Entrée valide : le champ n'a qu'une ligne.
-                let field = match &edit.symbol {
-                    Some(symbol) => {
-                        let width = if symbol.kind.is_step() { 32.0 } else { 130.0 };
-                        egui::TextEdit::singleline(&mut edit.text).desired_width(width)
-                    }
-                    None => egui::TextEdit::multiline(&mut edit.text)
-                        .desired_rows(1)
-                        .desired_width(120.0)
-                        .lock_focus(true),
-                };
+                let field = egui::TextEdit::multiline(&mut edit.text)
+                    .desired_rows(1)
+                    .desired_width(120.0)
+                    .lock_focus(true);
                 let response = ui.add(field.font(font).text_color(color));
                 if edit.fresh {
                     response.request_focus();
@@ -1162,6 +1251,62 @@ impl Canvas {
             });
         if finished {
             self.commit_text(cx);
+        }
+    }
+
+    fn symbol_editor(&mut self, ui: &egui::Ui, rect: Rect, cx: &mut Cx<'_>) {
+        let view = self.view;
+        let Some(edit) = self.symbol_edit.as_mut() else {
+            return;
+        };
+        // Symbole disparu (annulation, changement de page) : plus rien à saisir.
+        if cx.page.item(edit.symbol.id).is_none() {
+            self.symbol_edit = None;
+            return;
+        }
+        let mut shown = edit.result();
+        measure_symbol(cx.painter, &mut shown);
+        let Some(bounds) = shown.bounds() else {
+            return;
+        };
+        let anchor = Rect::from_min_max(
+            view.to_screen(rect.min, bounds.min),
+            view.to_screen(rect.min, bounds.max),
+        );
+        let mut variables: Vec<String> = Vec::new();
+        for item in &cx.page.items {
+            let Item::Grafcet(g) = item else {
+                continue;
+            };
+            let expression = match g.kind {
+                GrafcetKind::Transition => g.text.clone(),
+                GrafcetKind::Action => ActionText::parse(&g.text).condition,
+                _ => continue,
+            };
+            for name in formula::variables(&expression) {
+                if !variables.contains(&name) {
+                    variables.push(name);
+                }
+            }
+        }
+        let opening = edit.fields.fresh;
+        let (outcome, panel) =
+            grafcet_editor::show(ui.ctx(), &mut edit.fields, anchor, rect, &variables);
+        // Un appui hors du panneau (barre d'outils, sommaire) valide la saisie.
+        let outside = !opening
+            && ui.input(|i| {
+                i.pointer.any_pressed()
+                    && i.pointer.interact_pos().is_some_and(|p| !panel.contains(p))
+            });
+        match outcome {
+            Outcome::Delete => {
+                let id = edit.symbol.id;
+                self.symbol_edit = None;
+                cx.history.remove_items(cx.page, &[id]);
+            }
+            Outcome::Done => self.commit_text(cx),
+            Outcome::Open if outside => self.commit_text(cx),
+            Outcome::Open => {}
         }
     }
 
@@ -1213,11 +1358,24 @@ impl Canvas {
         for item in &cx.page.items {
             let id = item.id();
             if Some(id) == editing {
-                // Le symbole reste visible autour du champ qui remplace son texte.
-                if let Item::Grafcet(g) = item {
-                    let mut blank = g.clone();
-                    blank.text.clear();
-                    paint_grafcet(painter, &blank, view, origin, 1.0, dark);
+                continue;
+            }
+            // Le symbole saisi montre en direct ce qu'on tape.
+            if let Some(edit) = self.symbol_edit.as_ref().filter(|e| e.symbol.id == id) {
+                let mut live = edit.result();
+                measure_symbol(painter, &mut live);
+                paint_grafcet(painter, &live, view, origin, 1.0, dark);
+                if let Some(b) = live.bounds() {
+                    painter.rect_stroke(
+                        Rect::from_min_max(
+                            view.to_screen(origin, b.min),
+                            view.to_screen(origin, b.max),
+                        )
+                        .expand(6.0),
+                        4.0,
+                        egui::Stroke::new(2.0, theme::SAFFRON),
+                        egui::StrokeKind::Outside,
+                    );
                 }
                 continue;
             }
@@ -1313,24 +1471,42 @@ impl Canvas {
         origin: Pos2,
         dark: bool,
     ) {
-        if cx.tools.tool != Tool::Grafcet || self.text_edit.is_some() {
+        if cx.tools.tool != Tool::Grafcet || self.symbol_edit.is_some() {
             return;
         }
-        let symbols = match &self.gesture {
-            Gesture::GrafcetLine { kind, from, to, .. } => {
-                grafcet::line_symbol(*kind, *from, *to, &cx.page.items, cx.tools.color)
-                    .into_iter()
-                    .collect()
+        // Les transitions encore sans réceptivité se signalent à toucher.
+        for item in &cx.page.items {
+            if let Item::Grafcet(g) = item {
+                if g.kind == GrafcetKind::Transition && g.text.is_empty() {
+                    cx.painter.text(
+                        view.to_screen(origin, Point2::new(g.pos.x + 22.0 * g.scale, g.pos.y)),
+                        egui::Align2::LEFT_CENTER,
+                        crate::i18n::t("grafcet-empty-condition"),
+                        FontId::proportional((12.0 * g.scale * view.zoom).max(1.0)),
+                        theme::label_secondary(dark).gamma_multiply(0.6),
+                    );
+                }
             }
-            Gesture::None if cx.tools.grafcet.is_point() => {
-                let Some(hover) = response.hover_pos() else {
+        }
+        let (kind, color) = (cx.tools.grafcet, cx.tools.color);
+        let hover = response.hover_pos().map(|h| view.to_page(origin, h));
+        let symbols: Vec<GrafcetSymbol> = match &self.gesture {
+            Gesture::GrafcetLine { kind, from, to, .. } => {
+                grafcet::bar_drag(*kind, *from, *to, &cx.page.items, color)
+                    .map_or_else(Vec::new, |b| b.add)
+            }
+            Gesture::None => {
+                let Some(p) = hover else {
                     return;
                 };
-                let p = view.to_page(origin, hover);
-                if self.symbol_at(cx.page, p).is_some() {
+                if !kind.is_point() {
+                    grafcet::bar_tap(kind, p, &cx.page.items, color)
+                        .map_or_else(Vec::new, |b| b.add)
+                } else if self.symbol_at(cx.page, p, false).is_some() {
                     return;
+                } else {
+                    grafcet::place(kind, p, &cx.page.items, color)
                 }
-                grafcet::place(cx.tools.grafcet, p, &cx.page.items, cx.tools.color)
             }
             _ => return,
         };
@@ -1692,15 +1868,41 @@ fn paint_item(
     }
 }
 
-/// Mesure le texte d'un symbole avec la police de l'écran.
-fn measure_symbol(painter: &Painter, symbol: &mut GrafcetSymbol) {
+/// Valide un symbole saisi. Une action qui change de largeur emmène celles qui la suivent.
+fn commit_symbol(edit: SymbolEdit, cx: &mut Cx<'_>) {
+    let mut symbol = edit.result();
+    measure_symbol(cx.painter, &mut symbol);
+    let id = symbol.id;
+    let Some(Item::Grafcet(old)) = cx.page.item(id).cloned() else {
+        return;
+    };
+    // Un symbole garde sa place même sans texte.
+    if old == symbol {
+        return;
+    }
+    let mut replacements: HashMap<Uuid, Vec<Item>> =
+        grafcet::followers(&old, &symbol, &cx.page.items)
+            .into_iter()
+            .map(|g| (g.id, vec![Item::Grafcet(g)]))
+            .collect();
+    replacements.insert(id, vec![Item::Grafcet(symbol)]);
+    cx.history.replace_items(cx.page, replacements);
+}
+
+/// Largeur d'un texte à l'écran, en unités de page (mesurée en grand, pour la précision).
+fn text_width(painter: &Painter, text: &str, size: f32) -> f32 {
+    const REFERENCE: f32 = 64.0;
     let galley = painter.layout_no_wrap(
-        symbol.text.clone(),
-        FontId::proportional((symbol.font_size * symbol.scale).max(1.0)),
+        text.to_owned(),
+        FontId::proportional(REFERENCE),
         Color32::BLACK,
     );
-    symbol.text_width = galley.size().x;
-    symbol.text_height = galley.size().y;
+    galley.size().x * size / REFERENCE
+}
+
+/// Mesure le texte d'un symbole avec la police de l'écran.
+fn measure_symbol(painter: &Painter, symbol: &mut GrafcetSymbol) {
+    symbol.fit_text(&|text, size| text_width(painter, text, size));
 }
 
 fn paint_grafcet(
@@ -1714,7 +1916,7 @@ fn paint_grafcet(
     let color = ink(symbol.color, dark).gamma_multiply(opacity);
     let screen = |p: Point2| view.to_screen(origin, p);
     let stroke = |width: f32| egui::Stroke::new(width * view.zoom, color);
-    for prim in symbol.prims() {
+    for prim in symbol.prims_with(&|text, size| text_width(painter, text, size)) {
         match prim {
             Prim::Line { a, b, width } => {
                 painter.line_segment([screen(a), screen(b)], stroke(width));

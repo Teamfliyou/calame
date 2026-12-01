@@ -3,6 +3,27 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), et le projet suit le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.4.0]
+
+### Ajouté
+- **Grafcet au stylet, même en mode dessin** : un toucher bref sur une transition (sa barre, sa
+  condition ou la liaison qui y mène), une étape, une action ou un renvoi ouvre sa saisie, avec le
+  stylo comme avec le surligneur. Un trait qui bouge reste un trait.
+- **Panneau de saisie** avec un clavier utilisable sans clavier physique : fronts, complément, ET,
+  OU, parenthèses, temporisation, variables de la page et chiffres ; le grafcet suit la saisie en
+  direct.
+- **Fronts montants et descendants** (`↑a`, `↓a`) et **compléments surlignés** dans les
+  réceptivités.
+- **Actions conditionnelles**, actions à l'activation ou à la désactivation, et plusieurs actions à
+  la suite sur une même étape.
+- **Divergences et convergences en OU et en ET** construites d'un geste : toucher une étape crée les
+  branches, toucher la barre en ajoute une, glisser sous les branches les réunit.
+- Les transitions sans condition sont signalées quand l'outil Grafcet est choisi.
+
+### Modifié
+- Une étape posée sous une barre de divergence ou de convergence y est reliée.
+- Dans une réceptivité, « . » et « * » s'écrivent « · ».
+
 ## [1.3.0]
 
 ### Ajouté

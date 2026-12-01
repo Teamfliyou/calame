@@ -7,6 +7,7 @@ mod canvas;
 mod dates;
 mod file_ops;
 mod files;
+mod grafcet_editor;
 mod home_ui;
 mod i18n;
 mod icons;

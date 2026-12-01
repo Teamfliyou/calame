@@ -484,12 +484,7 @@ fn grafcet_symbols_are_exported() {
     }
     let page = Page { items };
     let svg = page_svg(&page, &PageBackground::Pattern(Background::Blank));
-    for text in [
-        "Attendre",
-        "Départ cycle . capteur",
-        "Sortir vérin A+",
-        "a0",
-    ] {
+    for text in ["Attendre", "Départ cycle·capteur", "Sortir vérin A+", "a0"] {
         assert!(svg.contains(text), "texte absent : {text}");
     }
     assert!(svg.contains("<line ") && svg.contains("fill=\"none\""));

@@ -367,8 +367,8 @@ fn grafcet_svg(out: &mut String, symbol: &GrafcetSymbol) {
                 };
                 let _ = write!(
                     out,
-                    "<text font-family=\"sans-serif\" font-size=\"{}\" fill=\"{color}\" \
-                     text-anchor=\"{anchor}\" xml:space=\"preserve\">",
+                    "<text font-family=\"Arial, Helvetica, Liberation Sans, sans-serif\" \
+                     font-size=\"{}\" fill=\"{color}\" text-anchor=\"{anchor}\" xml:space=\"preserve\">",
                     n(size)
                 );
                 for (i, line) in lines.iter().enumerate() {

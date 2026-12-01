@@ -30,8 +30,9 @@ mises à jour. Voir les [limites connues](#limites-connues).
 - **Formes parfaites** : droite, cercle, ellipse, rectangle, carré, triangle, flèche, polygone, courbe
   lissée, par maintien du stylet ou bouton. Un Ctrl+Z rend le trait d'origine. Tout est local.
 - **Instruments** : règle graduée, équerres, rapporteur, compas ; le trait se cale sur leur bord.
-- **Grafcet** : étapes numérotées, transitions, actions, renvois, liaisons et divergences en OU et en
-  ET, alignés et reliés automatiquement.
+- **Grafcet** : étapes numérotées, transitions, actions (conditionnelles ou non), renvois et
+  liaisons, alignés et reliés automatiquement ; fronts montants et descendants, compléments ;
+  divergences et convergences en OU et en ET d'un geste ; saisie au stylet, même en mode dessin.
 
 **Pages et fichiers**
 - Fonds de page : uni, petits et grands carreaux, lignes, pointillés, isométrique, image.

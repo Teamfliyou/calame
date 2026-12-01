@@ -8,8 +8,13 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::formula::{self, arial_width, Formula, Measure};
 use crate::geometry::{dist_to_segment, Color, Point2, Rect2, Similarity};
 use crate::item::Item;
+
+mod branches;
+
+pub use branches::{bar_drag, bar_tap, Build};
 
 /// Côté d'une étape, en unités de page.
 pub const STEP_SIZE: f32 = 40.0;
@@ -82,6 +87,59 @@ impl GrafcetKind {
             self,
             Self::Step | Self::InitialStep | Self::Transition | Self::Action | Self::Jump
         )
+    }
+}
+
+/// Quand une action est exécutée.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Activation {
+    /// Tant que l'étape est active.
+    #[default]
+    Continuous,
+    /// Une fois, à l'activation de l'étape.
+    OnEntry,
+    /// Une fois, à la désactivation de l'étape.
+    OnExit,
+}
+
+/// Contenu d'une action, rangé dans le texte du symbole : `↑ libellé | condition`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ActionText {
+    pub label: String,
+    /// Condition d'assignation, vide s'il n'y en a pas.
+    pub condition: String,
+    pub activation: Activation,
+}
+
+impl ActionText {
+    pub fn parse(text: &str) -> Self {
+        let (activation, rest) = if let Some(rest) = text.strip_prefix("↑ ") {
+            (Activation::OnEntry, rest)
+        } else if let Some(rest) = text.strip_prefix("↓ ") {
+            (Activation::OnExit, rest)
+        } else {
+            (Activation::Continuous, text)
+        };
+        let (label, condition) = rest.split_once('|').unwrap_or((rest, ""));
+        Self {
+            label: label.trim().to_owned(),
+            condition: condition.trim().to_owned(),
+            activation,
+        }
+    }
+
+    pub fn compose(&self) -> String {
+        let mut out = String::from(match self.activation {
+            Activation::Continuous => "",
+            Activation::OnEntry => "↑ ",
+            Activation::OnExit => "↓ ",
+        });
+        out.push_str(self.label.trim());
+        if !self.condition.trim().is_empty() {
+            out.push_str(" | ");
+            out.push_str(self.condition.trim());
+        }
+        out
     }
 }
 
@@ -173,11 +231,24 @@ impl GrafcetSymbol {
 
     /// Dimensions estimées du texte, en attendant la mesure de l'interface.
     pub fn estimate_text(&mut self) {
-        let lines = self.text.split('\n');
-        let count = lines.clone().count().max(1) as f32;
-        let longest = lines.map(|l| l.chars().count()).max().unwrap_or(0) as f32;
+        self.fit_text(&arial_width);
+    }
+
+    /// Mesure le texte tel qu'il sera dessiné : une action s'élargit selon son libellé.
+    pub fn fit_text(&mut self, measure: &Measure<'_>) {
         let font = self.font_size * self.scale;
-        self.text_width = longest * font * 0.55;
+        let shown = match self.kind {
+            GrafcetKind::Action => ActionText::parse(&self.text).label,
+            _ => self.text.clone(),
+        };
+        let count = shown.split('\n').count() as f32;
+        self.text_width = match self.kind {
+            GrafcetKind::Transition => formula::layout(&shown, font, measure).width,
+            _ => shown
+                .split('\n')
+                .map(|line| measure(line, font))
+                .fold(0.0, f32::max),
+        };
         self.text_height = count * font * 1.25;
     }
 
@@ -226,6 +297,25 @@ impl GrafcetSymbol {
             .then(|| Point2::new(self.pos.x + self.step_half(), self.pos.y))
     }
 
+    /// Largeur et hauteur du cadre d'une action.
+    fn action_box(&self) -> (f32, f32) {
+        let s = self.scale;
+        (
+            (ACTION_MIN_WIDTH * s).max(self.text_width + 16.0 * s),
+            (ACTION_MIN_HEIGHT * s).max(self.text_height + 10.0 * s),
+        )
+    }
+
+    /// Côté droit du cadre d'une action, où s'accroche l'action suivante.
+    pub fn action_end(&self) -> Option<Point2> {
+        (self.kind == GrafcetKind::Action).then(|| {
+            Point2::new(
+                self.pos.x + ACTION_STUB * self.scale + self.action_box().0,
+                self.pos.y,
+            )
+        })
+    }
+
     /// Points où une liaison tracée à la main s'accroche.
     pub fn ports(&self) -> Vec<Point2> {
         let mut out: Vec<Point2> = [self.top_port(), self.bottom_port(), self.right_port()]
@@ -233,7 +323,10 @@ impl GrafcetSymbol {
             .flatten()
             .collect();
         match self.kind {
-            GrafcetKind::Action => out.push(self.pos),
+            GrafcetKind::Action => {
+                out.push(self.pos);
+                out.extend(self.action_end());
+            }
             GrafcetKind::Link | GrafcetKind::Arrow | GrafcetKind::Or | GrafcetKind::And => {
                 out.push(self.pos);
                 out.push(self.end);
@@ -247,8 +340,14 @@ impl GrafcetSymbol {
         out
     }
 
-    /// Dessin du symbole.
+    /// Dessin du symbole, le texte mesuré comme à l'export.
     pub fn prims(&self) -> Vec<Prim> {
+        self.prims_with(&arial_width)
+    }
+
+    /// Dessin du symbole ; `measure` place les flèches et les barres de complément à la mesure
+    /// de la police réellement employée.
+    pub fn prims_with(&self, measure: &Measure<'_>) -> Vec<Prim> {
         let s = self.scale;
         let w = self.line_width * s;
         let font = self.font_size * s;
@@ -281,16 +380,15 @@ impl GrafcetSymbol {
                     max: Point2::new(p.x + hw, p.y + hh),
                 });
                 if !self.text.is_empty() {
-                    out.push(text(
-                        Point2::new(p.x + hw + TEXT_GAP * s, p.y),
-                        Anchor::LeftMiddle,
-                    ));
+                    let at = Point2::new(p.x + hw + TEXT_GAP * s, p.y);
+                    let formula = formula::layout(&self.text, font, measure);
+                    push_formula(&mut out, formula, at, font, w * 0.75);
                 }
             }
             GrafcetKind::Action => {
+                let action = ActionText::parse(&self.text);
                 let stub_end = Point2::new(p.x + ACTION_STUB * s, p.y);
-                let width = (ACTION_MIN_WIDTH * s).max(self.text_width + 16.0 * s);
-                let height = (ACTION_MIN_HEIGHT * s).max(self.text_height + 10.0 * s);
+                let (width, height) = self.action_box();
                 out.push(Prim::Line {
                     a: p,
                     b: stub_end,
@@ -299,8 +397,46 @@ impl GrafcetSymbol {
                 let min = Point2::new(stub_end.x, p.y - height / 2.0);
                 let max = Point2::new(stub_end.x + width, p.y + height / 2.0);
                 out.push(Prim::Rect { min, max, width: w });
-                if !self.text.is_empty() {
-                    out.push(text(min.lerp(max, 0.5), Anchor::Center));
+                if !action.label.is_empty() {
+                    out.push(Prim::Text {
+                        at: min.lerp(max, 0.5),
+                        anchor: Anchor::Center,
+                        text: action.label,
+                        size: font,
+                        width: self.text_width,
+                        height: self.text_height,
+                    });
+                }
+                // Action à l'activation ou à la désactivation : flèche au-dessus, à gauche.
+                if action.activation != Activation::Continuous {
+                    let x = min.x + 9.0 * s;
+                    let (high, low) = (
+                        Point2::new(x, min.y - 16.0 * s),
+                        Point2::new(x, min.y - 2.0 * s),
+                    );
+                    let (tail, tip) = match action.activation {
+                        Activation::OnExit => (high, low),
+                        _ => (low, high),
+                    };
+                    out.push(Prim::Line {
+                        a: tail,
+                        b: tip,
+                        width: w,
+                    });
+                    arrow_head(&mut out, tail, tip, w, s * 0.8);
+                }
+                // Condition d'assignation : un trait au-dessus du cadre, l'expression à côté.
+                if !action.condition.is_empty() {
+                    let x = min.x + width / 2.0;
+                    out.push(Prim::Line {
+                        a: Point2::new(x, min.y),
+                        b: Point2::new(x, min.y - 16.0 * s),
+                        width: w,
+                    });
+                    let size = font * 0.9;
+                    let formula = formula::layout(&action.condition, size, measure);
+                    let at = Point2::new(x + 6.0 * s, min.y - 11.0 * s);
+                    push_formula(&mut out, formula, at, size, w * 0.75);
                 }
             }
             GrafcetKind::Link => out.push(Prim::Line {
@@ -427,6 +563,28 @@ fn arrow_head(out: &mut Vec<Prim>, from: Point2, to: Point2, width: f32, scale: 
     }
 }
 
+/// Ajoute une expression dont le bord gauche, au milieu de la ligne, est en `at`.
+fn push_formula(out: &mut Vec<Prim>, formula: Formula, at: Point2, size: f32, width: f32) {
+    let shift = |p: Point2| Point2::new(at.x + p.x, at.y + p.y);
+    for (x, text, run_width) in formula.runs {
+        out.push(Prim::Text {
+            at: Point2::new(at.x + x, at.y),
+            anchor: Anchor::LeftMiddle,
+            text,
+            size,
+            width: run_width,
+            height: size * 1.25,
+        });
+    }
+    for (a, b) in formula.lines {
+        out.push(Prim::Line {
+            a: shift(a),
+            b: shift(b),
+            width,
+        });
+    }
+}
+
 fn prim_bounds(prim: &Prim) -> Rect2 {
     let (min, max) = match prim {
         Prim::Line { a, b, width } => {
@@ -499,6 +657,87 @@ fn has_link_at(items: &[Item], port: Point2) -> bool {
     })
 }
 
+/// Une action est-elle déjà accrochée au point `port` ?
+fn has_action_at(items: &[Item], port: Point2) -> bool {
+    grafcet_symbols(items).any(|g| g.kind == GrafcetKind::Action && g.pos.distance(port) < 3.0)
+}
+
+/// Ordonnée de départ d'une liaison sous une barre, à l'abscisse la plus proche de `x`.
+fn bar_port(bar: &GrafcetSymbol, x: f32) -> Option<Point2> {
+    let half = match bar.kind {
+        GrafcetKind::Or => 0.0,
+        GrafcetKind::And => AND_GAP * bar.scale / 2.0,
+        _ => return None,
+    };
+    let (min, max) = (bar.pos.x.min(bar.end.x), bar.pos.x.max(bar.end.x));
+    (min - ALIGN_RANGE..=max + ALIGN_RANGE)
+        .contains(&x)
+        .then(|| Point2::new(x.clamp(min, max), bar.pos.y + half))
+}
+
+/// Actions à déplacer quand `new` remplace `old` : celles qui la suivent restent accrochées.
+pub fn followers(old: &GrafcetSymbol, new: &GrafcetSymbol, items: &[Item]) -> Vec<GrafcetSymbol> {
+    let (Some(mut end), Some(new_end)) = (old.action_end(), new.action_end()) else {
+        return Vec::new();
+    };
+    let shift = new_end.x - end.x;
+    let mut out: Vec<GrafcetSymbol> = Vec::new();
+    if shift.abs() < 0.01 {
+        return out;
+    }
+    while let Some(next) = grafcet_symbols(items).find(|g| {
+        g.kind == GrafcetKind::Action
+            && g.id != old.id
+            && g.pos.distance(end) < 1.0
+            && out.iter().all(|m| m.id != g.id)
+    }) {
+        end = next.action_end().unwrap_or(end);
+        let mut moved = next.clone();
+        moved.pos.x += shift;
+        moved.end.x += shift;
+        out.push(moved);
+    }
+    out
+}
+
+/// Symbole que désigne un toucher en `p` : une transition (sa barre, sa réceptivité, ou la liaison
+/// qui y mène), une étape, une action ou un renvoi. `reach` élargit les petites cibles. Avec
+/// `links`, toucher une liaison désigne la transition qu'elle rejoint.
+pub fn tap_target(items: &[Item], p: Point2, reach: f32, links: bool) -> Option<&GrafcetSymbol> {
+    let all: Vec<&GrafcetSymbol> = grafcet_symbols(items).collect();
+    let direct = all.iter().rev().copied().find(|g| match g.kind {
+        GrafcetKind::Transition => {
+            let half = TRANSITION_WIDTH * g.scale / 2.0;
+            let on_bar = (p.x - g.pos.x).abs() <= half + reach
+                && (p.y - g.pos.y).abs() <= reach.max(TRANSITION_THICKNESS * g.scale);
+            on_bar
+                || g.prims()
+                    .iter()
+                    .skip(1)
+                    .map(prim_bounds)
+                    .reduce(Rect2::union)
+                    .is_some_and(|b| b.expand(reach / 4.0).contains(p))
+        }
+        kind => kind.has_text() && g.hit(p, reach / 4.0),
+    });
+    if direct.is_some() || !links {
+        return direct;
+    }
+    all.iter()
+        .copied()
+        .filter(|g| matches!(g.kind, GrafcetKind::Link | GrafcetKind::Arrow))
+        .filter(|g| dist_to_segment(p, g.pos, g.end) <= reach * 0.6)
+        .find_map(|link| {
+            all.iter().copied().find(|t| {
+                t.kind == GrafcetKind::Transition
+                    && [t.top_port(), t.bottom_port()]
+                        .into_iter()
+                        .flatten()
+                        .any(|port| port.distance(link.pos) < 3.0 || port.distance(link.end) < 3.0)
+            })
+        })
+}
+
 /// Symboles à ajouter pour un clic en `at` avec l'outil `kind` ; le symbole cliqué est le dernier.
 ///
 /// - tout est aimanté à la grille ;
@@ -531,11 +770,23 @@ pub fn place(kind: GrafcetKind, at: Point2, items: &[Item], color: Color) -> Vec
                         && !has_link_at(items, *port)
                 })
                 .min_by(|(_, a), (_, b)| (p.y - a.y).total_cmp(&(p.y - b.y)));
-            if let Some((neighbor, bottom)) = above {
-                p.x = neighbor.pos.x;
+            // Sous une divergence ou une convergence : la liaison part de la barre.
+            let bar = grafcet_symbols(items)
+                .filter_map(|g| bar_port(g, p.x))
+                .filter(|port| {
+                    port.y <= p.y && p.y - port.y <= CHAIN_REACH && !has_link_at(items, *port)
+                })
+                .min_by(|a, b| (p.y - a.y).total_cmp(&(p.y - b.y)));
+            let from = match (above, bar) {
+                (Some((_, port)), Some(bar)) if bar.y > port.y => Some((false, bar)),
+                (Some((neighbor, port)), _) => Some((neighbor.kind.is_step(), port)),
+                (None, bar) => bar.map(|port| (false, port)),
+            };
+            if let Some((from_step, bottom)) = from {
+                p.x = bottom.x;
                 symbol.pos = p;
                 let half = symbol.reach_above();
-                let both_steps = neighbor.kind.is_step() && kind.is_step();
+                let both_steps = from_step && kind.is_step();
                 let min_gap = if both_steps {
                     STEP_TO_STEP_GAP
                 } else {
@@ -583,14 +834,22 @@ pub fn place(kind: GrafcetKind, at: Point2, items: &[Item], color: Color) -> Vec
             }
         }
         GrafcetKind::Action => {
-            let step = grafcet_symbols(items)
-                .filter_map(|g| g.right_port().map(|port| (g, port)))
+            // À droite d'une étape, ou à droite de sa dernière action.
+            let anchor = grafcet_symbols(items)
+                .filter_map(|g| {
+                    g.right_port()
+                        .or_else(|| g.action_end())
+                        .map(|port| (g, port))
+                })
                 .filter(|(g, port)| {
                     let dx = at.x - port.x;
-                    (-STEP_SIZE..=ACTION_REACH).contains(&dx) && (at.y - g.pos.y).abs() <= 30.0
+                    let from = if g.kind.is_step() { -STEP_SIZE } else { -4.0 };
+                    (from..=ACTION_REACH).contains(&dx)
+                        && (at.y - port.y).abs() <= 30.0
+                        && !has_action_at(items, *port)
                 })
-                .min_by(|(_, a), (_, b)| (at.y - a.y).abs().total_cmp(&(at.y - b.y).abs()));
-            if let Some((_, port)) = step {
+                .min_by(|(_, a), (_, b)| a.distance(at).total_cmp(&b.distance(at)));
+            if let Some((_, port)) = anchor {
                 symbol.pos = port;
             }
         }
@@ -873,6 +1132,103 @@ mod tests {
             Color::BLACK
         )
         .is_none());
+    }
+
+    #[test]
+    fn action_text_keeps_condition_and_activation() {
+        for text in ["KM1", "KM1 | a1·/b", "↑ C := C + 1", "↓ H1 | x", ""] {
+            assert_eq!(ActionText::parse(text).compose(), text);
+        }
+        let parsed = ActionText::parse("↑ KM1|a1");
+        assert_eq!(parsed.activation, Activation::OnEntry);
+        assert_eq!(
+            (parsed.label.as_str(), parsed.condition.as_str()),
+            ("KM1", "a1")
+        );
+    }
+
+    #[test]
+    fn a_condition_is_drawn_above_its_action() {
+        let mut action = GrafcetSymbol::new(
+            GrafcetKind::Action,
+            Point2::new(0.0, 0.0),
+            "KM1".into(),
+            Color::BLACK,
+        );
+        let plain = action.bounds().expect("étendue");
+        let width = action.text_width;
+        action.set_text("KM1 | a1".into());
+        assert!(action.bounds().expect("étendue").min.y < plain.min.y - 10.0);
+        assert_eq!(
+            action.text_width, width,
+            "la condition n'élargit pas le cadre"
+        );
+    }
+
+    #[test]
+    fn actions_chain_to_the_right_and_follow_the_first_one() {
+        let step = place(
+            GrafcetKind::Step,
+            Point2::new(100.0, 100.0),
+            &[],
+            Color::BLACK,
+        );
+        let mut items = page(&step);
+        let first = place(
+            GrafcetKind::Action,
+            Point2::new(150.0, 100.0),
+            &items,
+            Color::BLACK,
+        );
+        items.extend(page(&first));
+        let end = first[0].action_end().expect("action");
+        let second = place(
+            GrafcetKind::Action,
+            Point2::new(end.x + 30.0, 105.0),
+            &items,
+            Color::BLACK,
+        );
+        assert_eq!(second[0].pos, end);
+        items.extend(page(&second));
+
+        let mut longer = first[0].clone();
+        longer.set_text("Un libellé nettement plus long".into());
+        let moved = followers(&first[0], &longer, &items);
+        assert_eq!(moved.len(), 1);
+        let new_end = longer.action_end().expect("action");
+        assert!((moved[0].pos.x - new_end.x).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_tap_on_a_transition_or_its_link_selects_it() {
+        let first = place(
+            GrafcetKind::InitialStep,
+            Point2::new(100.0, 100.0),
+            &[],
+            Color::BLACK,
+        );
+        let mut items = page(&first);
+        let next = place(
+            GrafcetKind::Step,
+            Point2::new(100.0, 200.0),
+            &items,
+            Color::BLACK,
+        );
+        items.extend(page(&next));
+        let (bar, upper) = (&next[0], &next[1]);
+        let at = |p: Point2, links| tap_target(&items, p, 14.0, links).map(|g| g.id);
+        // Un peu à côté de la barre suffit.
+        assert_eq!(
+            at(Point2::new(bar.pos.x - 22.0, bar.pos.y + 9.0), false),
+            Some(bar.id)
+        );
+        let middle = upper.pos.lerp(upper.end, 0.2);
+        assert_eq!(
+            at(Point2::new(middle.x + 5.0, middle.y), true),
+            Some(bar.id)
+        );
+        assert_eq!(at(Point2::new(300.0, 300.0), true), None);
+        assert_eq!(at(first[0].pos, true), Some(first[0].id));
     }
 
     #[test]

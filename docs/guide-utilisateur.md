@@ -137,18 +137,58 @@ courante (un second clic sur l'outil ouvre les couleurs).
 
 | Symbole | Comment le poser |
 |---|---|
-| **Initiale**, **Étape** | Un clic. Le numéro est automatique (0 pour la première étape initiale) |
-| **Transition** | Un clic, puis tapez la réceptivité et **Entrée** |
-| **Action** | Un clic à droite d'une étape, puis tapez l'action et **Entrée** |
-| **Renvoi** | Un clic, puis tapez le numéro de l'étape visée |
+| **Initiale**, **Étape** | Un toucher. Le numéro est automatique (0 pour la première étape initiale) |
+| **Transition** | Un toucher, puis écrivez la réceptivité |
+| **Action** | Un toucher à droite d'une étape ; à droite d'une action, elle s'ajoute à la suite |
+| **Renvoi** | Un toucher, puis le numéro de l'étape visée |
 | **Liaison**, **Flèche** | Glissez : trait vertical ou horizontal |
-| **Div. OU**, **Div. ET** | Glissez à l'horizontale : trait simple ou double |
+| **Branche OU**, **Branche ET** | Voir plus bas |
 
 Pour construire une colonne, posez les symboles les uns sous les autres : chacun s'aligne sur celui
 du dessus et lui est relié. Une étape posée sous une étape reçoit entre les deux la transition qui
-manque. Un aperçu pâle montre ce que le clic va ajouter ; tout s'aimante à une grille.
+manque. Un aperçu pâle montre ce que le toucher va ajouter ; tout s'aimante à une grille.
 
-Un clic sur un symbole à texte (étape, transition, action, renvoi) permet de **modifier son texte**.
+### Écrire une condition, au stylet aussi
+
+**Un toucher bref** sur une transition (sa barre, sa condition ou la liaison qui y mène), une étape,
+une action ou un renvoi ouvre sa saisie. Cela marche avec l'outil Grafcet, mais aussi **en dessinant**
+avec le stylo ou le surligneur : un trait qui bouge ou qui dure reste un trait.
+
+Le panneau de saisie a ses propres touches (aucun clavier physique n'est nécessaire) : fronts,
+complément, ET, OU, parenthèses, temporisation, variables déjà employées sur la page et chiffres.
+Validez avec **OK**, Entrée ou un toucher ailleurs ; **Supprimer** retire le symbole.
+
+| Pour écrire | Tapez | Dessin |
+|---|---|---|
+| Front montant | `^a` ou `↑a` | ↑a |
+| Front descendant | `_a` ou `↓a` | ↓a |
+| Complément (non a) | `/a`, `!a`, `/(a+b)` | barre au-dessus |
+| ET | `a.b` ou `a*b` | a·b |
+| OU | `a+b` | a + b |
+| Temporisation | `5s/X1` | 5s/X1 |
+| Toujours vrai | `=1` | =1 |
+
+### Actions
+
+Une action peut porter une **condition** (dessinée au-dessus de son cadre) et être **continue**,
+exécutée **à l'activation** (flèche montante) ou **à la désactivation** (flèche descendante) de
+l'étape. Au clavier, la condition suit le libellé après une barre : `KM1 | a1` (dans le panneau,
+chaque partie a son champ).
+
+### Divergences et convergences
+
+Choisissez **Branche OU** (choix entre des séquences) ou **Branche ET** (séquences simultanées).
+
+- **Toucher une étape** libre en bas crée la divergence à deux branches : en OU, chaque branche
+  commence par sa transition ; en ET, une transition commune précède la double barre.
+- **Toucher la barre** ajoute une branche à droite.
+- **Glisser sous les branches** les réunit : les transitions (OU) ou étapes (ET) manquantes sont
+  ajoutées, puis la barre et l'étape suivante.
+- Un glissé ailleurs trace une simple barre.
+
+Un seul « Annuler » retire toute la construction. Pour continuer une branche, posez les étapes les
+unes sous les autres avec l'outil **Étape**.
+
 Pour déplacer, redimensionner, copier ou supprimer des symboles, utilisez le **lasso** (un clic en
 sélectionne un) ; la gomme de trait entier les efface aussi. Les symboles déplacés ne gardent pas
 leurs liaisons : sélectionnez-les ensemble. Chaque symbole reste droit quand on fait pivoter la
