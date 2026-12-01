@@ -2,7 +2,7 @@
 //! sélection au lasso et pastille de zoom (maquettes `Editeur` et `Concentration`).
 
 use calame_core::background::PATTERN_BACKGROUNDS;
-use calame_core::{Background, BrushKind, Color, GrafcetKind, InstrumentKind};
+use calame_core::{Background, BrushKind, Color, GrafcetKind, InstrumentKind, NodeId};
 use egui::{pos2, vec2, Align, Align2, Color32, Layout, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 use crate::files::ExportFormat;
@@ -63,6 +63,12 @@ pub enum Command {
     RestoreBackup,
     SetBackground(Background),
     PickBackgroundImage,
+    /// Page précédente du cahier.
+    PrevPage,
+    /// Page suivante ; à la dernière page, en crée une nouvelle.
+    NextPage,
+    /// Ouvre une page du cahier choisie dans la liste.
+    GoToPage(NodeId),
     NewPage,
     NewFolder,
     QuickNote,
@@ -91,6 +97,9 @@ pub struct EditorState {
     pub subject: Option<(String, Color32)>,
     pub notebook: String,
     pub page: Option<String>,
+    /// Pages du cahier dans l'ordre de lecture, et rang de la page ouverte.
+    pub pages: Vec<(NodeId, String)>,
+    pub page_pos: Option<usize>,
     pub save: SaveState,
     pub zoom: f32,
     pub background: Background,
@@ -267,11 +276,12 @@ pub fn top_bar(ui: &mut Ui, state: &EditorState) -> Vec<Command> {
 
         // Le chemin prend la place restante, moins le groupe d'actions de droite.
         let export_width = 110.0;
-        let right = 6.0 * 42.0 + 14.0 + export_width + 100.0;
+        let right = 6.0 * 42.0 + 14.0 + export_width + 100.0 + PAGER_WIDTH + 8.0;
         let width = (ui.available_width() - right).max(60.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, 40.0), Sense::hover());
         breadcrumb(ui, rect, state);
 
+        pager(ui, state, &mut commands);
         if let Some(infinite) = page_mode_switch(ui, state.infinite_page, dark) {
             commands.push(Command::PageModeChanged(infinite));
         }
@@ -364,7 +374,118 @@ pub fn top_bar(ui: &mut Ui, state: &EditorState) -> Vec<Command> {
     commands
 }
 
-/// Matière / Cahier / **Page**, puis « ✓ Enregistré ».
+const PAGER_WIDTH: f32 = 140.0;
+
+/// Sélecteur de page « ‹ 3 / 6 › » : les flèches changent de page (la flèche de droite crée une
+/// page à la fin du cahier), et un clic sur le numéro ouvre la liste des pages.
+fn pager(ui: &mut Ui, state: &EditorState, commands: &mut Vec<Command>) {
+    let Some(pos) = state.page_pos else {
+        return;
+    };
+    let dark = state.dark;
+    let total = state.pages.len();
+    let (rect, _) = ui.allocate_exact_size(vec2(PAGER_WIDTH, 32.0), Sense::hover());
+    let painter = ui.painter();
+    painter.rect_filled(rect, 16.0, theme::hover(dark));
+    painter.rect_stroke(
+        rect,
+        16.0,
+        Stroke::new(1.0, theme::border(dark)),
+        egui::StrokeKind::Inside,
+    );
+    let side = 34.0;
+    let prev = Rect::from_min_size(rect.min, vec2(side, rect.height()));
+    let next = Rect::from_min_size(
+        pos2(rect.right() - side, rect.top()),
+        vec2(side, rect.height()),
+    );
+    let middle = Rect::from_min_max(
+        pos2(prev.right(), rect.top()),
+        pos2(next.left(), rect.bottom()),
+    );
+    let at_end = pos + 1 >= total;
+
+    let id = ui.scope_id();
+    let prev_response = ui
+        .interact(prev, id.with("prev"), Sense::click())
+        .on_hover_text(t("pager-prev"));
+    let next_response = ui
+        .interact(next, id.with("next"), Sense::click())
+        .on_hover_text(if at_end {
+            t("pager-new")
+        } else {
+            t("pager-next")
+        });
+    let middle_response = ui
+        .interact(middle, id.with("middle"), Sense::click())
+        .on_hover_text(t("pager-pick"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+    let can_prev = pos > 0;
+    let painter = ui.painter();
+    for (response, area, icon, enabled) in [
+        (&prev_response, prev, Icon::ChevronLeft, can_prev),
+        (
+            &next_response,
+            next,
+            if at_end {
+                Icon::Plus
+            } else {
+                Icon::ChevronRight
+            },
+            true,
+        ),
+    ] {
+        if enabled && response.hovered() {
+            painter.rect_filled(area.shrink(2.0), 14.0, theme::surface(dark));
+        }
+        let color = if enabled {
+            theme::icon(dark)
+        } else {
+            theme::disabled(dark)
+        };
+        icons::paint(
+            painter,
+            Rect::from_center_size(area.center(), Vec2::splat(15.0)),
+            icon,
+            color,
+        );
+    }
+    if middle_response.hovered() {
+        painter.rect_filled(middle.shrink2(vec2(0.0, 2.0)), 12.0, theme::surface(dark));
+    }
+    painter.text(
+        middle.center(),
+        Align2::CENTER_CENTER,
+        format!("{} / {}", pos + 1, total),
+        theme::font(13.0, Weight::Semibold),
+        theme::label(dark),
+    );
+
+    if can_prev && prev_response.clicked() {
+        commands.push(Command::PrevPage);
+    }
+    if next_response.clicked() {
+        commands.push(Command::NextPage);
+    }
+    egui::Popup::menu(&middle_response).show(|ui| {
+        ui.set_min_width(220.0);
+        egui::ScrollArea::vertical()
+            .max_height(340.0)
+            .show(ui, |ui| {
+                for (i, (page, name)) in state.pages.iter().enumerate() {
+                    let label = format!("{}  {}", i + 1, name);
+                    if ui.selectable_label(i == pos, label).clicked() {
+                        if i != pos {
+                            commands.push(Command::GoToPage(*page));
+                        }
+                        ui.close();
+                    }
+                }
+            });
+    });
+}
+
 /// Curseur à deux positions « ∞ | A4 » : page sans limite de hauteur ou feuille A4 fixe.
 /// Renvoie le nouveau mode quand on clique.
 fn page_mode_switch(ui: &mut Ui, infinite: bool, dark: bool) -> Option<bool> {

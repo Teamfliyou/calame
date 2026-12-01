@@ -3,6 +3,15 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), et le projet suit le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.5.0]
+
+### Ajouté
+- **Changer de page depuis la barre du haut** : un sélecteur « ‹ 3 / 6 › » passe à la page
+  précédente ou suivante ; sur la dernière page, la flèche de droite devient « + » et ajoute une
+  page à la suite. Un clic sur le numéro ouvre la liste des pages du cahier.
+- **Bandeau des matières**, sous la barre du haut : un clic sur une matière ouvre une fenêtre
+  flottante avec ses cahiers, pour passer de l'un à l'autre sans revenir à la bibliothèque.
+
 ## [1.4.0]
 
 ### Ajouté

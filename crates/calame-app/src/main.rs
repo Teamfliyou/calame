@@ -16,6 +16,7 @@ mod library_ui;
 mod palette_ui;
 mod render_cache;
 mod shortcuts;
+mod subject_bar;
 mod svg_path;
 mod theme;
 mod thumbs;
@@ -406,6 +407,30 @@ impl CalameApp {
             self.sidebar = SidebarState::default();
         }
         self.open_page(ctx, page);
+    }
+
+    /// Page voisine dans le cahier ; après la dernière, une nouvelle page est ajoutée à la fin.
+    fn step_page(&mut self, ctx: &egui::Context, delta: isize) {
+        let (Screen::Notebook(notebook), Some(current)) =
+            (self.screen, self.current.as_ref().map(|o| o.id))
+        else {
+            return;
+        };
+        let order = library_ui::page_order(&self.tree, notebook);
+        let Some(pos) = order.iter().position(|p| *p == current) else {
+            return;
+        };
+        match pos.checked_add_signed(delta) {
+            Some(next) if next < order.len() => self.open_page(ctx, order[next]),
+            Some(_) => {
+                let name = i18n::t("default-page");
+                if let Some(node) = self.create_page(notebook, name) {
+                    self.refresh();
+                    self.open_page(ctx, node.id);
+                }
+            }
+            None => {}
+        }
     }
 
     fn go_library(&mut self, ctx: &egui::Context) {
@@ -881,6 +906,9 @@ impl CalameApp {
             Command::RestoreBackup => self.restore_library(),
             Command::SetBackground(background) => self.set_background(ctx, background),
             Command::PickBackgroundImage => self.pick_background_image(ctx),
+            Command::PrevPage => self.step_page(ctx, -1),
+            Command::NextPage => self.step_page(ctx, 1),
+            Command::GoToPage(page) => self.open_page(ctx, page),
             Command::NewPage => match self.add_target() {
                 Some(target) => self.create(ctx, Some(target), NodeKind::Page),
                 None => self.quick_note(ctx),
@@ -1109,6 +1137,24 @@ impl CalameApp {
             .as_ref()
             .and_then(|o| self.tree.get(o.id))
             .map(|n| n.name.clone());
+        let order = match self.screen {
+            Screen::Notebook(id) => library_ui::page_order(&self.tree, id),
+            Screen::Library => Vec::new(),
+        };
+        let page_pos = self
+            .current
+            .as_ref()
+            .and_then(|o| order.iter().position(|p| *p == o.id));
+        let pages = order
+            .into_iter()
+            .map(|p| {
+                let name = self
+                    .tree
+                    .get(p)
+                    .map_or_else(String::new, |n| n.name.clone());
+                (p, name)
+            })
+            .collect();
         let save = match &self.current {
             Some(open) if open.is_dirty() => SaveState::Saving,
             Some(_) => SaveState::Saved,
@@ -1130,6 +1176,8 @@ impl CalameApp {
             subject,
             notebook: notebook.map_or_else(String::new, |n| n.name.clone()),
             page,
+            pages,
+            page_pos,
             save,
             zoom: self.canvas.view.zoom,
             background: self.background,
@@ -1153,6 +1201,16 @@ impl CalameApp {
                         .inner_margin(egui::Margin::symmetric(12, 6)),
                 )
                 .show(ui, |ui| commands.extend(toolbar::top_bar(ui, &state)));
+            egui::Panel::top("bandeau-matieres")
+                .exact_size(subject_bar::HEIGHT)
+                .frame(
+                    egui::Frame::new()
+                        .fill(theme::surface(dark))
+                        .stroke(egui::Stroke::new(1.0, theme::border(dark))),
+                )
+                .show(ui, |ui| {
+                    actions.extend(subject_bar::show(ui, &self.tree, id, dark));
+                });
             if self.sidebar_visible {
                 egui::Panel::left("sommaire")
                     .default_size(248.0)
@@ -1312,7 +1370,7 @@ impl CalameApp {
             return;
         };
         let top = if matches!(self.screen, Screen::Notebook(_)) && !self.focus {
-            68.0
+            68.0 + subject_bar::HEIGHT
         } else {
             16.0
         };
