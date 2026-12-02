@@ -24,6 +24,8 @@ pub enum Command {
     SetDark(bool),
     /// Place la barre d'outils (crayons, gomme…) en haut ou en bas de la page : à enregistrer.
     SetDockPosition(DockPosition),
+    /// Active ou coupe le rejet de la paume : à enregistrer.
+    SetPalmRejection(bool),
     /// Ouvre la fenêtre des raccourcis des outils.
     OpenShortcuts,
     /// Cherche une nouvelle version de Calame.
@@ -59,6 +61,8 @@ pub enum Command {
     PrintPage,
     PrintNotebook,
     ImportPdf,
+    /// Importe les carnets OneNote de ce PC, en fond.
+    ImportOneNote,
     Backup,
     RestoreBackup,
     SetBackground(Background),
@@ -104,6 +108,7 @@ pub struct EditorState {
     pub zoom: f32,
     pub background: Background,
     pub dock_position: DockPosition,
+    pub palm_rejection: bool,
     /// Page infinie (vrai) ou feuille A4 fixe (faux).
     pub infinite_page: bool,
 }
@@ -189,6 +194,16 @@ pub fn dock_position_menu(ui: &mut Ui, current: DockPosition, commands: &mut Vec
             }
         }
     });
+}
+
+/// Case du rejet de la paume (réglages et menu « … » de l'éditeur).
+pub fn palm_rejection_item(ui: &mut Ui, current: bool, commands: &mut Vec<Command>) {
+    let mut value = current;
+    let response = ui.checkbox(&mut value, t("palm-rejection"));
+    response.on_hover_text(t("palm-rejection-hint"));
+    if value != current {
+        commands.push(Command::SetPalmRejection(value));
+    }
 }
 
 /// Ancrage d'une fenêtre flottante de l'éditeur : `gap` est la distance au bord (haut ou bas) de
@@ -678,6 +693,7 @@ fn more_menu(ui: &mut Ui, state: &EditorState, commands: &mut Vec<Command>) {
     item(ui, true, "restore-backup", Command::RestoreBackup);
     ui.separator();
     dock_position_menu(ui, state.dock_position, commands);
+    palm_rejection_item(ui, state.palm_rejection, commands);
 }
 
 // ---- Dock d'outils ----------------------------------------------------------------------

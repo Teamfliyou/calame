@@ -572,7 +572,37 @@ impl Store {
         result
     }
 
+    /// Ajoute dans `parent` (un cahier ou un dossier) une page nommée `name` dont le fond est
+    /// l'image `page`. Tout ou rien.
+    pub fn import_page(&self, parent: NodeId, name: &str, page: &ImportedPage) -> Result<Node> {
+        self.conn.execute_batch("SAVEPOINT import_page")?;
+        let result = (|| -> Result<Node> {
+            let node = self.create_node(Some(parent), NodeKind::Page, name)?;
+            let asset = self.add_asset(&page.mime, page.width, page.height, &page.data)?;
+            self.set_background(node.id, Background::Image(asset))?;
+            Ok(node)
+        })();
+        match &result {
+            Ok(_) => self.conn.execute_batch("RELEASE import_page")?,
+            Err(_) => self
+                .conn
+                .execute_batch("ROLLBACK TO import_page; RELEASE import_page")?,
+        }
+        result
+    }
+
     // ---- Réglages ------------------------------------------------------------------------
+
+    /// Réglages dont la clé commence par `prefix` : les clés complètes.
+    pub fn setting_keys_with_prefix(&self, prefix: &str) -> Result<Vec<String>> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT key FROM settings WHERE substr(key, 1, length(?1)) = ?1")?;
+        let keys = stmt
+            .query_map([prefix], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(keys)
+    }
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self

@@ -3,6 +3,20 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), et le projet suit le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.6.0]
+
+### Ajouté
+- **Rejet de la paume** (Windows) : tant que le stylet est près de l'écran, les doigts et la paume
+  n'écrivent plus, ne déplacent plus la page et ne la zooment plus par erreur. Sans stylet, le
+  doigt écrit comme avant. Une case « Rejet de la paume » dans Réglages et dans le menu **…** de
+  l'éditeur le coupe au besoin.
+- **Importer depuis OneNote** (Réglages) : importe les carnets ouverts dans OneNote de bureau.
+  Chaque carnet devient un cahier de la matière « OneNote », les groupes de sections et les
+  sections deviennent des dossiers, chaque page OneNote devient une page (l'écriture manuscrite
+  y est visible, en fond de page, et on peut écrire par-dessus). Une fenêtre montre l'avancement ;
+  l'import se fait en fond, on peut continuer à écrire. Une page déjà importée n'est pas
+  réimportée.
+
 ## [1.5.0]
 
 ### Ajouté

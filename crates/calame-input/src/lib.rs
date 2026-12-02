@@ -3,6 +3,8 @@
 //! Les backends natifs (Windows Ink / `WM_POINTER`, libinput, `NSEvent`) viendront
 //! alimenter ces types ; l'interface ne dépend que de `PointerSample`.
 
+pub mod palm;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerKind {
     Mouse,

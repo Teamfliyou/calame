@@ -216,6 +216,15 @@ l'explorateur Windows, lui, ne colle rien : déposez-le plutôt.
 Au lasso, un clic sur une image la sélectionne. Les gommes ne touchent pas aux images : pour en retirer
 une, sélectionnez-la puis **Suppr**.
 
+## Importer vos carnets OneNote
+
+**Réglages → Importer depuis OneNote…** (Windows, avec OneNote de bureau installé et vos carnets
+ouverts). Calame demande à OneNote d'exporter chaque page, puis les range comme dans OneNote :
+carnet → cahier (dans la matière « OneNote »), groupe de sections et section → dossier, page →
+page. L'écriture manuscrite apparaît en fond de page ; vous pouvez écrire par-dessus, mais pas la
+modifier. Une fenêtre montre l'avancement et se replie ; vous pouvez continuer à travailler pendant
+l'import. Relancer l'import n'ajoute que les pages nouvelles.
+
 ## PDF : importer, annoter, exporter, imprimer
 
 - **Importer un PDF** (accueil, Réglages, **…**, palette, clic droit sur une matière, un cahier ou

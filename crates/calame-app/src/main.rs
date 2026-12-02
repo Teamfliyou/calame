@@ -13,6 +13,7 @@ mod i18n;
 mod icons;
 mod instruments_ui;
 mod library_ui;
+mod onenote_import;
 mod palette_ui;
 mod render_cache;
 mod shortcuts;
@@ -125,6 +126,8 @@ struct CalameApp {
     unreadable_images: HashSet<AssetId>,
     /// Import ou export en cours dans un fil séparé.
     task: Option<Task>,
+    /// Import des carnets OneNote : en fond, sans bloquer le travail dans un cahier.
+    onenote: Option<onenote_import::Import>,
     /// Recherche et installation des nouvelles versions.
     updates: updates::Updates,
     /// Date de dernière modification de chaque page (secondes Unix).
@@ -209,6 +212,7 @@ impl CalameApp {
             textures: HashMap::new(),
             unreadable_images: HashSet::new(),
             task: None,
+            onenote: None,
             updates: updates::Updates::default(),
             stamps: HashMap::new(),
             thumbs: Thumbs::default(),
@@ -294,6 +298,10 @@ impl CalameApp {
         if let Some(text) = read(self, "page-mode") {
             self.tools.infinite_page = text != "a4";
         }
+        if let Some(text) = read(self, "palm-rejection") {
+            self.tools.palm_rejection = text != "0";
+        }
+        self.set_palm_rejection(self.tools.palm_rejection);
         if let Some(text) = read(self, "dock-position") {
             self.editor.dock_position = DockPosition::from_setting(&text);
         }
@@ -311,6 +319,13 @@ impl CalameApp {
             self.tools.apply_pen(pen);
         }
         self.apply_theme(ctx);
+    }
+
+    /// Règle le rejet de la paume, dans l'application et dans la couche d'entrée du système.
+    fn set_palm_rejection(&mut self, on: bool) {
+        self.tools.palm_rejection = on;
+        #[cfg(windows)]
+        calame_input::palm::windows::set_enabled(on);
     }
 
     /// Thème affiché : sombre si choisi, et toujours en mode concentration.
@@ -796,6 +811,10 @@ impl CalameApp {
                 self.apply_theme(ctx);
                 self.save_setting("dark", if dark { "1" } else { "0" });
             }
+            Command::SetPalmRejection(on) => {
+                self.set_palm_rejection(on);
+                self.save_setting("palm-rejection", if on { "1" } else { "0" });
+            }
             Command::SetDockPosition(position) => {
                 self.editor.dock_position = position;
                 self.editor.bubble = false;
@@ -902,6 +921,7 @@ impl CalameApp {
                     self.import_pdf(target);
                 }
             }
+            Command::ImportOneNote => self.start_onenote_import(ctx),
             Command::Backup => self.backup_library(),
             Command::RestoreBackup => self.restore_library(),
             Command::SetBackground(background) => self.set_background(ctx, background),
@@ -1182,6 +1202,7 @@ impl CalameApp {
             zoom: self.canvas.view.zoom,
             background: self.background,
             dock_position: self.editor.dock_position,
+            palm_rejection: self.tools.palm_rejection,
             infinite_page: self.tools.infinite_page,
         }
     }
@@ -1526,6 +1547,7 @@ impl eframe::App for CalameApp {
                     papers: &self.papers,
                     dark,
                     dock_position: self.editor.dock_position,
+                    palm_rejection: self.tools.palm_rejection,
                     dragging_files,
                 };
                 actions = home_ui::show(ui, &mut self.home, &data, &mut thumbs);
@@ -1583,6 +1605,7 @@ impl eframe::App for CalameApp {
         self.apply(&ctx, actions);
         self.autosave(&ctx);
         self.poll_task(&ctx);
+        self.poll_onenote(&ctx);
     }
 
     fn on_exit(&mut self) {
@@ -1628,6 +1651,12 @@ fn main() -> anyhow::Result<()> {
     let options = eframe::NativeOptions {
         viewport,
         wgpu_options,
+        // Rejet de la paume : le système dit seul si un contact vient du stylet ou d'un doigt.
+        #[cfg(windows)]
+        event_loop_builder: Some(Box::new(|builder| {
+            use winit::platform::windows::EventLoopBuilderExtWindows;
+            builder.with_msg_hook(calame_input::palm::windows::handle_message);
+        })),
         ..Default::default()
     };
     let result = eframe::run_native(

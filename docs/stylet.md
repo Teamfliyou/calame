@@ -19,7 +19,7 @@ La pression règle l'épaisseur du stylo (de 25 % à 100 % de l'épaisseur chois
 | Inclinaison | Non utilisée (toujours absente) | Non utilisée | Non utilisée |
 | Bouton du stylet | Non géré | Non géré | Non géré |
 | Extrémité gomme | Non gérée | Non gérée | Non gérée |
-| Rejet de la paume | Non géré | Non géré | Non géré |
+| Rejet de la paume | Géré (non vérifié sur matériel) | Non géré | Non géré |
 
 « Vérifié » signifie qu'un utilisateur a testé la pression avec un stylet sous Windows 11 et que
 l'épaisseur suit bien la pression. Les modèles de stylet et de tablette testés ne sont pas recensés :
@@ -40,6 +40,17 @@ La solution prévue est une couche d'accès natif dans la crate `calame-input`, 
 - **macOS** : `NSEvent` (pression, inclinaison, sous-type tablette, gomme).
 
 Cette couche n'est pas écrite. `calame-input` ne contient pour l'instant que les types communs.
+
+## Rejet de la paume (Windows)
+
+Calame se branche sur la boucle de messages de la fenêtre (`calame-input::palm`) pour lire les
+messages `WM_POINTER*`, qui disent si un contact vient d'un stylet ou d'un doigt. Tant qu'un stylet
+est dans la zone de détection de l'écran (survol compris), et 1,5 s après qu'il en est sorti, tout
+nouveau contact de doigt est jeté avant que l'application ne le voie : il n'écrit pas, ne déplace
+pas la page et ne fausse pas le zoom à deux doigts. Un doigt posé avant l'arrivée du stylet
+continue de fonctionner. Sans stylet, le doigt reste un outil d'écriture. La règle est testée
+(`palm.rs`), mais le branchement sur de vrais stylets et écrans tactiles n'a pas encore été vérifié.
+Le réglage se coupe dans Réglages.
 
 ## Latence
 
