@@ -3,6 +3,15 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), et le projet suit le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.8.0]
+
+### Modifié
+- **Le format « ∞ | A4 » est propre à chaque page** : le curseur ne change plus que la page ouverte,
+  et chaque page retrouve son format quand on y revient. Une nouvelle page prend le format de la
+  page où l'on était.
+- Les pages déjà écrites reçoivent leur format à leur première ouverture : infinie si le contenu
+  dépasse la feuille A4, sinon l'ancien réglage commun.
+
 ## [1.7.0]
 
 ### Ajouté

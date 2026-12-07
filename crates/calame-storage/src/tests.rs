@@ -308,6 +308,50 @@ fn unknown_page_format_is_an_error() {
 }
 
 #[test]
+fn each_page_keeps_its_own_format() {
+    let mut s = store();
+    let (_, notebook, _, first) = sample(&s);
+    let second = s
+        .create_node(Some(notebook.id), NodeKind::Page, "Seconde")
+        .expect("page");
+    s.set_page_infinite(first.id, true).expect("format");
+    s.set_page_infinite(second.id, false).expect("format");
+    let empty = Page::default();
+    assert!(s.page_is_infinite(first.id, &empty).expect("lecture"));
+    assert!(!s.page_is_infinite(second.id, &empty).expect("lecture"));
+
+    // La copie garde le format ; la suppression définitive l'efface.
+    let copy = s.duplicate(second.id).expect("copie");
+    assert!(!s.page_is_infinite(copy.id, &empty).expect("lecture"));
+    s.trash(copy.id).expect("corbeille");
+    s.delete_permanently(copy.id).expect("suppression");
+    let keys = s.setting_keys_with_prefix("page-mode:").expect("clés");
+    assert_eq!(keys.len(), 2);
+}
+
+#[test]
+fn page_without_format_is_infinite_when_it_overflows_else_follows_the_old_setting() {
+    let s = store();
+    let (_, notebook, _, long) = sample(&s);
+    let short = s
+        .create_node(Some(notebook.id), NodeKind::Page, "Courte")
+        .expect("page");
+    s.set_setting("page-mode", "a4").expect("ancien réglage");
+    let text = TextBox::new(Point2::new(10.0, 3000.0), "x".into(), 20.0, Color::BLACK);
+    let overflowing = Page {
+        items: vec![Item::Text(text)],
+    };
+    assert!(s.page_is_infinite(long.id, &overflowing).expect("lecture"));
+    assert!(!s
+        .page_is_infinite(short.id, &Page::default())
+        .expect("lecture"));
+    // Fixé à la première ouverture.
+    assert!(s
+        .page_is_infinite(long.id, &Page::default())
+        .expect("lecture"));
+}
+
+#[test]
 fn settings_roundtrip_and_overwrite() {
     let s = store();
     assert_eq!(s.setting("favoris").expect("lecture"), None);

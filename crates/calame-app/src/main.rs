@@ -377,6 +377,10 @@ impl CalameApp {
         self.close_current();
         let loaded = self.store.load_page(id);
         if let Some(page) = self.report(loaded) {
+            let mode = self.store.page_is_infinite(id, &page);
+            if let Some(infinite) = self.report(mode) {
+                self.tools.infinite_page = infinite;
+            }
             let history = self.histories.remove(&id).unwrap_or_default();
             self.current = Some(OpenPage::new(id, page, history));
             if let Some(notebook) = self.tree.notebook_of(id) {
@@ -477,10 +481,15 @@ impl CalameApp {
             .unwrap_or(Background::Blank)
     }
 
-    /// Crée une page dans `parent`, avec le papier du cahier.
+    /// Crée une page dans `parent`, avec le papier du cahier et le format de la page précédemment
+    /// ouverte.
     fn create_page(&mut self, parent: NodeId, name: &str) -> Option<Node> {
         let created = self.store.create_node(Some(parent), NodeKind::Page, name);
         let node = self.report(created)?;
+        let set = self
+            .store
+            .set_page_infinite(node.id, self.tools.infinite_page);
+        self.report(set);
         let paper = self.paper_of(parent);
         if paper != Background::Blank {
             let set = self.store.set_background(node.id, paper);
@@ -897,8 +906,11 @@ impl CalameApp {
                 self.save_setting("shapes", value);
             }
             Command::PageModeChanged(infinite) => {
-                self.tools.infinite_page = infinite;
-                self.save_setting("page-mode", if infinite { "infinite" } else { "a4" });
+                if let Some(id) = self.current.as_ref().map(|o| o.id) {
+                    self.tools.infinite_page = infinite;
+                    let set = self.store.set_page_infinite(id, infinite);
+                    self.report(set);
+                }
             }
             Command::PensChanged => {
                 let text = self.tools.pens_to_string();

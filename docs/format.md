@@ -47,7 +47,8 @@ enregistrement.
 ## Table `settings` : les réglages
 
 Paires clé/valeur en texte (`favorites` : couleurs `#rrggbb` séparées par des virgules ;
-`dark` : `1` ou `0` ; `shapes` : `1` si la reconnaissance automatique de formes est active). Ajoutée par le schéma 2.
+`dark` : `1` ou `0` ; `shapes` : `1` si la reconnaissance automatique de formes est active ; `page-mode:<uuid>` : format de la page `<uuid>`, `infinite` ou `a4`, depuis la version 1.8 ;
+`page-mode` : ancien réglage commun, encore lu pour les pages sans format). Ajoutée par le schéma 2.
 
 ## Table `assets` : les images
 

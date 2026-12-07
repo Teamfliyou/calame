@@ -91,7 +91,7 @@ pub struct ToolSettings {
     pub shape_recognition: bool,
     /// Tant qu'un stylet est près de l'écran, les doigts et la paume n'écrivent pas.
     pub palm_rejection: bool,
-    /// Page sans limite de hauteur (vrai) ou feuille A4 fixe (faux) : réglage enregistré.
+    /// Page sans limite de hauteur (vrai) ou feuille A4 fixe (faux) : format de la page ouverte.
     pub infinite_page: bool,
     /// Contenu du champ de saisie hexadécimale.
     pub hex: String,

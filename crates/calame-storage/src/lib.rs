@@ -7,6 +7,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use calame_core::background::export_rect;
 use calame_core::library::check_placement;
 use calame_core::{
     AssetId, Background, Color, Item, LibraryError, Node, NodeId, NodeKind, Page, Stroke,
@@ -21,6 +22,14 @@ const SCHEMA_VERSION: i32 = 4;
 ///
 /// 1 : traits seuls ; 2 : éléments (traits, textes et, depuis le schéma 4, images).
 const PAGE_FORMAT: i64 = 2;
+
+/// Le format de chaque page est un réglage : `page-mode:<uuid>`.
+const PAGE_MODE_PREFIX: &str = "page-mode:";
+const A4_MODE: &str = "a4";
+
+fn page_mode_key(id: NodeId) -> String {
+    format!("{PAGE_MODE_PREFIX}{id}")
+}
 
 /// Page telle qu'enregistrée en format 1, lue puis convertie.
 #[derive(Serialize, Deserialize)]
@@ -415,6 +424,12 @@ impl Store {
         }
         self.conn
             .execute("DELETE FROM nodes WHERE id = ?1", [id.to_string()])?;
+        // Les formats des pages disparues, y compris celles supprimées en cascade.
+        self.conn.execute(
+            "DELETE FROM settings WHERE substr(key, 1, length(?1)) = ?1
+                AND substr(key, length(?1) + 1) NOT IN (SELECT id FROM nodes)",
+            [PAGE_MODE_PREFIX],
+        )?;
         self.purge_unused_assets()
     }
 
@@ -467,6 +482,34 @@ impl Store {
             }
         }
         Ok(())
+    }
+
+    // ---- Format des pages ----------------------------------------------------------------
+
+    /// Format propre à une page : infinie (vrai) ou feuille A4 fixe (faux).
+    ///
+    /// Une page qui n'en a pas encore (écrite avant la version 1.8, ou importée) le reçoit ici :
+    /// infinie si son contenu dépasse la feuille, sinon selon l'ancien réglage commun.
+    pub fn page_is_infinite(&self, id: NodeId, page: &Page) -> Result<bool> {
+        if let Some(mode) = self.setting(&page_mode_key(id))? {
+            return Ok(mode != A4_MODE);
+        }
+        let size = match self.background(id)?.image() {
+            Some(asset) => {
+                let asset = self.asset(asset)?;
+                Some((asset.width, asset.height))
+            }
+            None => None,
+        };
+        let overflows = export_rect(&page.items, size) != export_rect(&[], size);
+        let infinite = overflows || self.setting("page-mode")?.as_deref() != Some(A4_MODE);
+        self.set_page_infinite(id, infinite)?;
+        Ok(infinite)
+    }
+
+    pub fn set_page_infinite(&self, id: NodeId, infinite: bool) -> Result<()> {
+        let mode = if infinite { "infinite" } else { A4_MODE };
+        self.set_setting(&page_mode_key(id), mode)
     }
 
     // ---- Fonds de page et images ---------------------------------------------------------
@@ -715,6 +758,10 @@ fn copy_subtree(
         "INSERT INTO page_assets (page_id, asset_id)
          SELECT ?2, asset_id FROM page_assets WHERE page_id = ?1",
         params![src.to_string(), new_id.to_string()],
+    )?;
+    conn.execute(
+        "INSERT INTO settings (key, value) SELECT ?2, value FROM settings WHERE key = ?1",
+        params![page_mode_key(src), page_mode_key(new_id)],
     )?;
     let children: Vec<NodeId> = {
         let mut stmt =

@@ -87,6 +87,12 @@ La page est posée sur un bureau ; elle grandit vers le bas avec ce que vous éc
 molette** zoome, la **molette** fait défiler, le **bouton du milieu** déplace la vue. La pastille en
 bas à droite (« − 100 % + ») zoome ; un clic sur le pourcentage recentre la page.
 
+### Page infinie ou feuille A4
+
+Le curseur **∞ | A4** de la barre du haut règle **la page ouverte seulement** : page infinie, qui
+grandit avec le contenu, ou feuille A4 fixe. Chaque page garde son format ; une nouvelle page prend
+celui de la page où vous étiez.
+
 ### Mode concentration
 
 **F11** (ou le bouton de la barre du haut) masque tout sauf la page, passe en sombre et plein écran,
