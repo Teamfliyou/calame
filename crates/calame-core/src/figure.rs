@@ -1246,6 +1246,8 @@ impl Painter {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::expect_used)]
+
     use super::*;
 
     fn polylines(prims: &[FigPrim]) -> Vec<&Vec<Point2>> {
