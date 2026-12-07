@@ -8,7 +8,7 @@ souris et au tactile. Cibles : Windows (priorité), Linux, macOS.
 
 ![Icône de Calame](assets/icon.png)
 
-**État : version 1.3.** Les notes sont stockées localement, sans compte ; la connexion ne sert qu'aux
+**État : version 1.7.** Les notes sont stockées localement, sans compte ; la connexion ne sert qu'aux
 mises à jour. Voir les [limites connues](#limites-connues).
 
 ## Fonctionnalités
@@ -33,6 +33,9 @@ mises à jour. Voir les [limites connues](#limites-connues).
 - **Grafcet** : étapes numérotées, transitions, actions (conditionnelles ou non), renvois et
   liaisons, alignés et reliés automatiquement ; fronts montants et descendants, compléments ;
   divergences et convergences en OU et en ET d'un geste ; saisie au stylet, même en mode dessin.
+
+- **Graphiques** : courbes y = f(x) dans un repère réglable (axes, quadrillage, orthonormé), points,
+  vecteurs et textes ; **optique** avec lentilles, miroirs et construction automatique de l'image.
 
 **Pages et fichiers**
 - Fonds de page : uni, petits et grands carreaux, lignes, pointillés, isométrique, image.

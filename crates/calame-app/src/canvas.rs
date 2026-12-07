@@ -4,10 +4,11 @@ use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use calame_core::background::{paper_rect, PAGE_HEIGHT, PAGE_WIDTH};
+use calame_core::figure::{Align, FigPrim};
 use calame_core::formula;
 use calame_core::grafcet::{self, Anchor, Prim};
 use calame_core::{
-    snap, ActionText, Activation, AssetId, Background, BrushKind, Color, Edge, GrafcetKind,
+    snap, ActionText, Activation, AssetId, Background, BrushKind, Color, Edge, Figure, GrafcetKind,
     GrafcetSymbol, Handle, History, ImageBox, Instrument, InstrumentKind, Item, Page, Point2,
     Rect2, Similarity, Stroke, StrokePoint, TextBox, UNITS_PER_MM,
 };
@@ -443,6 +444,43 @@ impl Canvas {
             })
             .collect();
         history.replace_items(page, replacements);
+    }
+
+    /// La figure sélectionnée, si la sélection est une figure et rien d'autre.
+    pub fn selected_figure(&self, page: &Page) -> Option<Figure> {
+        if self.selection.len() != 1 {
+            return None;
+        }
+        match page
+            .items
+            .iter()
+            .find(|i| self.selection.contains(&i.id()))?
+        {
+            Item::Figure(f) => Some(f.clone()),
+            _ => None,
+        }
+    }
+
+    /// Pose une nouvelle figure au centre de la zone visible, sans déborder en haut ni à gauche
+    /// de la page, et la sélectionne.
+    pub fn add_figure(&mut self, page: &mut Page, history: &mut History, mut figure: Figure) {
+        let center = self.viewport_center;
+        figure.pos = Point2::new(
+            (center.x - figure.width / 2.0).max(0.0),
+            (center.y - figure.height / 2.0).max(0.0),
+        );
+        self.selection = HashSet::from([figure.id]);
+        history.add_item(page, Item::Figure(figure));
+    }
+
+    /// Remplace une figure déjà sur la page par sa version modifiée (un seul « Annuler »).
+    pub fn replace_figure(&mut self, page: &mut Page, history: &mut History, figure: Figure) {
+        if page.item(figure.id).is_none() {
+            return;
+        }
+        self.selection = HashSet::from([figure.id]);
+        let id = figure.id;
+        history.replace_items(page, HashMap::from([(id, vec![Item::Figure(figure)])]));
     }
 
     /// Colle des éléments copiés (avec de nouveaux identifiants) et les sélectionne.
@@ -1157,11 +1195,14 @@ impl Canvas {
                     .filter(|i| i.inside_polygon(&points))
                     .map(Item::id)
                     .collect();
-                // Un clic sur une image ou un symbole de grafcet le sélectionne : les entourer
-                // serait pénible.
+                // Un clic sur une image, une figure ou un symbole de grafcet le sélectionne : les
+                // entourer serait pénible.
                 if let (true, Some(start)) = (self.selection.is_empty(), points.first()) {
-                    let touched = cx.page.items.iter().rev().find(|i| {
-                        matches!(i, Item::Image(_) | Item::Grafcet(_)) && i.hit(*start, 0.0)
+                    let touched = cx.page.items.iter().rev().find(|i| match i {
+                        Item::Image(_) | Item::Grafcet(_) => i.hit(*start, 0.0),
+                        // Une figure se prend n'importe où dans son cadre.
+                        Item::Figure(f) => f.contains(*start),
+                        _ => false,
                     });
                     self.selection.extend(touched.map(Item::id));
                 }
@@ -1853,6 +1894,14 @@ fn paint_item(
             }
         }
         Item::Grafcet(g) => paint_grafcet(painter, g, view, origin, opacity, dark),
+        Item::Figure(f) => paint_figure(
+            painter,
+            f,
+            &|p| view.to_screen(origin, p),
+            view.zoom,
+            opacity,
+            dark,
+        ),
         Item::Text(t) => {
             let color = ink(t.color, dark).gamma_multiply(opacity);
             let galley = painter.layout(
@@ -1903,6 +1952,58 @@ fn text_width(painter: &Painter, text: &str, size: f32) -> f32 {
 /// Mesure le texte d'un symbole avec la police de l'écran.
 fn measure_symbol(painter: &Painter, symbol: &mut GrafcetSymbol) {
     symbol.fit_text(&|text, size| text_width(painter, text, size));
+}
+
+/// Dessine une figure. `to_screen` passe des points de la page à l'écran, `zoom` est le rapport des
+/// longueurs : la fenêtre d'aperçu de la figure s'en sert comme le canevas.
+pub fn paint_figure(
+    painter: &Painter,
+    figure: &Figure,
+    to_screen: &dyn Fn(Point2) -> Pos2,
+    zoom: f32,
+    opacity: f32,
+    dark: bool,
+) {
+    let tint = |c: Color| ink(c, dark).gamma_multiply(opacity);
+    for prim in figure.prims() {
+        match prim {
+            FigPrim::Polyline {
+                points,
+                width,
+                color,
+            } => {
+                let points: Vec<Pos2> = points.into_iter().map(to_screen).collect();
+                painter.add(Shape::line(
+                    points,
+                    egui::Stroke::new((width * zoom).max(0.5), tint(color)),
+                ));
+            }
+            FigPrim::Dot { at, radius, color } => {
+                painter.circle_filled(to_screen(at), (radius * zoom).max(0.5), tint(color));
+            }
+            FigPrim::Text {
+                at,
+                align,
+                text,
+                size,
+                color,
+            } => {
+                let color = tint(color);
+                let galley = painter.layout_no_wrap(
+                    text,
+                    FontId::proportional((size * zoom).max(1.0)),
+                    color,
+                );
+                let half = galley.size() / 2.0;
+                let x = match align {
+                    Align::Left => 0.0,
+                    Align::Center => half.x,
+                    Align::Right => galley.size().x,
+                };
+                painter.galley(to_screen(at) - Vec2::new(x, half.y), galley, color);
+            }
+        }
+    }
 }
 
 fn paint_grafcet(

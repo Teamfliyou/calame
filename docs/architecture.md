@@ -37,6 +37,10 @@ La **bibliothèque** est un arbre matières > cahiers > sous-dossiers > pages. L
 Les **fonds de page** (carreaux, lignes, pointillés, isométrique) y sont décrits comme de la géométrie :
 la même fonction fournit les lignes à l'écran et à l'export.
 
+Les **figures** (graphiques et schémas d'optique) ne stockent que leur description : formules,
+bornes, éléments. `core` en tire des primitives (lignes, points, textes) que l'écran, les miniatures
+et l'export dessinent de la même façon.
+
 Les **instruments** (règle, équerres, rapporteur, compas) exposent leurs bords, sur lesquels un trait
 se projette ; ce sont des outils posés sur la page, pas des éléments de la note.
 

@@ -4,9 +4,11 @@ use std::fmt::Write as _;
 
 use base64::Engine as _;
 use calame_core::background::export_rect;
+use calame_core::figure::{Align, FigPrim};
 use calame_core::grafcet::{Anchor, Prim};
 use calame_core::{
-    BrushKind, Color, GrafcetSymbol, ImageBox, Item, Page, Rect2, Stroke, StrokePoint, TextBox,
+    BrushKind, Color, Figure, GrafcetSymbol, ImageBox, Item, Page, Rect2, Stroke, StrokePoint,
+    TextBox,
 };
 
 use crate::{BackgroundImage, PageBackground, PageImages};
@@ -83,6 +85,7 @@ fn items_into(out: &mut String, items: &[Item], images: &PageImages) {
             Item::Stroke(s) => stroke_svg(out, s),
             Item::Text(t) => text_svg(out, t),
             Item::Grafcet(g) => grafcet_svg(out, g),
+            Item::Figure(f) => figure_svg(out, f),
             Item::Image(placed) => {
                 if let Some(img) = images.get(&placed.asset) {
                     placed_image_svg(out, placed, img);
@@ -310,6 +313,70 @@ fn text_svg(out: &mut String, text: &TextBox) {
         );
     }
     out.push_str("</text>");
+}
+
+/// Une figure : courbes, repère et schémas d'optique, avec les mêmes primitives qu'à l'écran.
+fn figure_svg(out: &mut String, figure: &Figure) {
+    for prim in figure.prims() {
+        match prim {
+            FigPrim::Polyline {
+                points,
+                width,
+                color,
+            } => {
+                if points.len() < 2 {
+                    continue;
+                }
+                let list: Vec<String> = points
+                    .iter()
+                    .map(|p| format!("{},{}", n(p.x), n(p.y)))
+                    .collect();
+                let _ = write!(
+                    out,
+                    "<polyline points=\"{}\" fill=\"none\" stroke=\"{}\" stroke-opacity=\"{}\"                      stroke-width=\"{}\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+                    list.join(" "),
+                    hex(color),
+                    opacity(color),
+                    n(width)
+                );
+            }
+            FigPrim::Dot { at, radius, color } => {
+                let _ = write!(
+                    out,
+                    "<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{}\" fill-opacity=\"{}\"/>",
+                    n(at.x),
+                    n(at.y),
+                    n(radius),
+                    hex(color),
+                    opacity(color)
+                );
+            }
+            FigPrim::Text {
+                at,
+                align,
+                text,
+                size,
+                color,
+            } => {
+                let anchor = match align {
+                    Align::Left => "start",
+                    Align::Center => "middle",
+                    Align::Right => "end",
+                };
+                // Texte centré en hauteur : la ligne de base est un peu sous le point d'ancrage.
+                let _ = write!(
+                    out,
+                    "<text x=\"{}\" y=\"{}\" font-family=\"Arial, Helvetica, Liberation Sans, sans-serif\"                      font-size=\"{}\" fill=\"{}\" fill-opacity=\"{}\" text-anchor=\"{anchor}\"                      xml:space=\"preserve\">{}</text>",
+                    n(at.x),
+                    n(at.y + size * 0.35),
+                    n(size),
+                    hex(color),
+                    opacity(color),
+                    escape(&text)
+                );
+            }
+        }
+    }
 }
 
 fn grafcet_svg(out: &mut String, symbol: &GrafcetSymbol) {

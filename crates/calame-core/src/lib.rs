@@ -1,6 +1,8 @@
 //! Modèle de données de Calame, indépendant de l'interface.
 
 pub mod background;
+pub mod expr;
+pub mod figure;
 pub mod formula;
 pub mod geometry;
 pub mod grafcet;
@@ -12,6 +14,7 @@ pub mod page;
 pub mod stroke;
 
 pub use background::{AssetId, Background};
+pub use figure::{Curve, Element, Figure};
 pub use geometry::{Color, Point2, Rect2, Similarity};
 pub use grafcet::{ActionText, Activation, GrafcetKind, GrafcetSymbol};
 pub use history::History;

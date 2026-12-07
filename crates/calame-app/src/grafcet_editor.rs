@@ -55,7 +55,7 @@ fn condition_field() -> Id {
 
 /// Insère `piece` à la place de la sélection du champ `id`, ou efface (`None`) comme la touche
 /// retour arrière.
-fn type_into(ctx: &egui::Context, id: Id, text: &mut String, piece: Option<&str>) {
+pub fn type_into(ctx: &egui::Context, id: Id, text: &mut String, piece: Option<&str>) {
     let mut state = TextEditState::load(ctx, id).unwrap_or_default();
     let length = text.chars().count();
     let (mut start, end) = state.cursor.char_range().map_or((length, length), |r| {
@@ -240,7 +240,7 @@ pub fn show(
                                 typed = Some(Some(digit.to_owned()));
                             }
                         }
-                        if key(ui, "⌫", 44.0) {
+                        if key(ui, "←", 44.0) {
                             typed = Some(None);
                         }
                     });

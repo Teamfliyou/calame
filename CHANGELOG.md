@@ -3,6 +3,24 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), et le projet suit le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.7.0]
+
+### Ajouté
+- **Graphiques** : un bouton du dock ouvre une fenêtre avec aperçu. On y tape des fonctions
+  `y = f(x)` (au clavier ou avec les touches à l'écran) et on règle le repère : axes x et y,
+  quadrillage, cadre, repère orthonormé, bornes, noms des axes, taille.
+- **Optique** : lentilles convergentes et divergentes, miroirs concave, convexe et plan, objet,
+  écran ; l'image et les trois rayons principaux se construisent seuls.
+- Aussi : points, textes et vecteurs dans le repère.
+- Une figure posée se déplace et s'agrandit au lasso, se rouvre avec **Modifier**, et s'exporte
+  en PDF, PNG et SVG.
+
+### Corrigé
+- La touche « effacer » du panneau de saisie Grafcet s'affichait comme un carré vide.
+
+### À savoir
+- Les versions antérieures ne peuvent pas ouvrir une page qui contient un graphique.
+
 ## [1.6.1]
 
 ### Corrigé

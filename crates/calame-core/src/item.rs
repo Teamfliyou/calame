@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::background::AssetId;
+use crate::figure::Figure;
 use crate::geometry::{point_in_polygon, Color, Point2, Rect2, Similarity};
 use crate::grafcet::GrafcetSymbol;
 use crate::stroke::Stroke;
@@ -116,6 +117,7 @@ pub enum Item {
     Text(TextBox),
     Image(ImageBox),
     Grafcet(GrafcetSymbol),
+    Figure(Figure),
 }
 
 impl Item {
@@ -125,6 +127,7 @@ impl Item {
             Self::Text(t) => t.id,
             Self::Image(i) => i.id,
             Self::Grafcet(g) => g.id,
+            Self::Figure(f) => f.id,
         }
     }
 
@@ -134,6 +137,7 @@ impl Item {
             Self::Text(t) => Rect2::from_points(t.corners()),
             Self::Image(i) => Rect2::from_points(i.corners()),
             Self::Grafcet(g) => g.bounds(),
+            Self::Figure(f) => f.bounds(),
         }
     }
 
@@ -144,6 +148,7 @@ impl Item {
             Self::Text(t) => t.contains(p, radius),
             Self::Image(i) => rotated_contains(i.pos, i.angle, i.width, i.height, p, radius),
             Self::Grafcet(g) => g.hit(p, radius),
+            Self::Figure(f) => f.hit(p, radius),
         }
     }
 
@@ -171,6 +176,9 @@ impl Item {
             Self::Grafcet(g) => g
                 .bounds()
                 .is_some_and(|b| point_in_polygon(b.center(), polygon)),
+            Self::Figure(f) => f
+                .bounds()
+                .is_some_and(|b| point_in_polygon(b.center(), polygon)),
         }
     }
 
@@ -195,6 +203,7 @@ impl Item {
                 Self::Image(out)
             }
             Self::Grafcet(g) => Self::Grafcet(g.transformed(t)),
+            Self::Figure(f) => Self::Figure(f.transformed(t)),
         }
     }
 
@@ -204,6 +213,7 @@ impl Item {
             Self::Stroke(s) => s.brush.color,
             Self::Text(t) => t.color,
             Self::Image(_) => return None,
+            Self::Figure(f) => f.color,
             Self::Grafcet(g) => g.color,
         };
         Some(Color::rgb(c.r, c.g, c.b))
@@ -216,6 +226,10 @@ impl Item {
             Self::Stroke(s) => &mut s.brush.color,
             Self::Text(t) => &mut t.color,
             Self::Image(_) => return,
+            Self::Figure(f) => {
+                f.recolor(color);
+                return;
+            }
             Self::Grafcet(g) => &mut g.color,
         };
         *target = Color {
@@ -232,6 +246,7 @@ impl Item {
             Self::Text(t) => t.id = Uuid::new_v4(),
             Self::Image(i) => i.id = Uuid::new_v4(),
             Self::Grafcet(g) => g.id = Uuid::new_v4(),
+            Self::Figure(f) => f.id = Uuid::new_v4(),
         }
         out
     }

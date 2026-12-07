@@ -8,9 +8,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use calame_core::background::PAGE_WIDTH;
+use calame_core::figure::{Align, FigPrim};
 use calame_core::grafcet::{Anchor, Prim};
 use calame_core::{
-    AssetId, Background, BrushKind, GrafcetSymbol, Item, NodeId, Page, Point2, UNITS_PER_MM,
+    AssetId, Background, BrushKind, Figure, GrafcetSymbol, Item, NodeId, Page, Point2, UNITS_PER_MM,
 };
 use calame_storage::Store;
 use egui::{pos2, vec2, Color32, FontId, Painter, Pos2, Rect, Shape, Stroke};
@@ -96,6 +97,7 @@ impl Thumb {
                     corners: image.corners(),
                 }),
                 Item::Grafcet(g) => grafcet_thumb(g, &mut strokes, &mut texts),
+                Item::Figure(f) => figure_thumb(f, &mut strokes, &mut texts),
             }
         }
         Self {
@@ -110,6 +112,50 @@ impl Thumb {
     /// Largeur de page montrée : la page A4, ou l'image de fond si elle est plus large.
     fn width(&self) -> f32 {
         self.image_size.map_or(PAGE_WIDTH, |(w, _)| w.max(1.0))
+    }
+}
+
+/// Une figure, ramenée aux traits et aux textes de la miniature.
+fn figure_thumb(figure: &Figure, strokes: &mut Vec<ThumbStroke>, texts: &mut Vec<ThumbText>) {
+    let paint = |c: calame_core::Color| Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a);
+    for prim in figure.prims() {
+        match prim {
+            FigPrim::Polyline {
+                points,
+                width,
+                color,
+            } => strokes.push(ThumbStroke {
+                points,
+                color: paint(color),
+                width,
+            }),
+            FigPrim::Dot { at, radius, color } => strokes.push(ThumbStroke {
+                points: vec![at, Point2::new(at.x + 0.1, at.y)],
+                color: paint(color),
+                width: radius * 2.0,
+            }),
+            FigPrim::Text {
+                at,
+                align,
+                text,
+                size,
+                color,
+            } => {
+                // Largeur estimée : la miniature ne mesure pas les polices.
+                let width = text.chars().count() as f32 * size * 0.55;
+                let left = match align {
+                    Align::Left => at.x,
+                    Align::Center => at.x - width / 2.0,
+                    Align::Right => at.x - width,
+                };
+                texts.push(ThumbText {
+                    pos: Point2::new(left, at.y - size / 2.0),
+                    text,
+                    size,
+                    color: paint(color),
+                });
+            }
+        }
     }
 }
 

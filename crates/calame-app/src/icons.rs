@@ -22,6 +22,7 @@ pub enum Icon {
     Pipette,
     Ruler,
     Grafcet,
+    Graph,
     SetSquare45,
     SetSquare60,
     Protractor,
@@ -239,6 +240,10 @@ fn svg_of(icon: Icon) -> Option<(&'static str, f32)> {
         ),
         Icon::Grafcet => (
             "M7 3.5h10v6H7z M12 9.5v5 M8.5 12h7 M7 14.5h10v6H7z",
+            1.8,
+        ),
+        Icon::Graph => (
+            "M4.5 4v15.5H20 M8 15.5c1.8-8.5 5-9 7-4.5s3 4 4.5 2",
             1.8,
         ),
         Icon::Ruler => (
@@ -611,6 +616,7 @@ mod tests {
             Icon::Image,
             Icon::Ruler,
             Icon::Grafcet,
+            Icon::Graph,
             Icon::Shapes,
             Icon::Undo,
             Icon::Redo,

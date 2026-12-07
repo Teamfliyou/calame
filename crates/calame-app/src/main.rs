@@ -5,6 +5,7 @@
 
 mod canvas;
 mod dates;
+mod figure_ui;
 mod file_ops;
 mod files;
 mod grafcet_editor;
@@ -108,6 +109,8 @@ struct CalameApp {
     palette: Option<PaletteState>,
     /// Fenêtre des raccourcis des outils : ouverte ?, ligne en attente d'une touche, message.
     shortcuts_open: bool,
+    /// Fenêtre de création ou de modification d'un graphique, quand elle est ouverte.
+    figure_dialog: Option<figure_ui::Dialog>,
     shortcut_recording: Option<shortcuts::Target>,
     shortcut_message: Option<&'static str>,
     screen: Screen,
@@ -201,6 +204,7 @@ impl CalameApp {
             editor: EditorUi::default(),
             palette: None,
             shortcuts_open: false,
+            figure_dialog: None,
             shortcut_recording: None,
             shortcut_message: None,
             screen: Screen::Library,
@@ -847,6 +851,20 @@ impl CalameApp {
                     self.canvas.select_all(&o.page);
                 }
             }
+            Command::OpenFigure => {
+                if self.current.is_some() {
+                    self.figure_dialog = Some(figure_ui::Dialog::new(self.tools.color));
+                }
+            }
+            Command::EditFigure => {
+                let figure = self
+                    .current
+                    .as_ref()
+                    .and_then(|o| self.canvas.selected_figure(&o.page));
+                if let Some(figure) = figure {
+                    self.figure_dialog = Some(figure_ui::Dialog::edit(figure));
+                }
+            }
             Command::Recolor => {
                 if let Some(o) = &mut self.current {
                     self.canvas
@@ -1077,7 +1095,7 @@ impl CalameApp {
             self.paste_image(&image);
         }
         // Pendant une saisie (texte, renommage), les autres raccourcis appartiennent au champ.
-        if ctx.egui_wants_keyboard_input() {
+        if ctx.egui_wants_keyboard_input() || self.figure_dialog.is_some() {
             return;
         }
         let undo = command(egui::Key::Z);
@@ -1344,13 +1362,47 @@ impl CalameApp {
                             selection,
                             canvas,
                             self.tools.color,
+                            self.canvas.selected_figure(&open.page).is_some(),
                         ));
                     }
                 }
             }
         }
+        self.figure_dialog(&ctx, dark);
         for command in commands {
             self.run(&ctx, command);
+        }
+    }
+
+    /// Fenêtre du graphique : l'aperçu vit tant qu'elle est ouverte, la page ne change qu'à la validation.
+    fn figure_dialog(&mut self, ctx: &egui::Context, dark: bool) {
+        let canvas = self.canvas_rect(ctx);
+        let Some(dialog) = &mut self.figure_dialog else {
+            return;
+        };
+        match figure_ui::show(ctx, dialog, canvas, dark) {
+            figure_ui::Outcome::Open => {}
+            figure_ui::Outcome::Cancel => self.figure_dialog = None,
+            figure_ui::Outcome::Apply => {
+                let Some(dialog) = self.figure_dialog.take() else {
+                    return;
+                };
+                if let Some(open) = &mut self.current {
+                    if dialog.existing {
+                        self.canvas.replace_figure(
+                            &mut open.page,
+                            &mut open.history,
+                            dialog.figure,
+                        );
+                    } else {
+                        self.canvas
+                            .add_figure(&mut open.page, &mut open.history, dialog.figure);
+                    }
+                    // La figure est sélectionnée : le lasso permet de la déplacer et de l'agrandir.
+                    self.tools.tool = Tool::Lasso;
+                    self.canvas.sync_tool(Tool::Lasso);
+                }
+            }
         }
     }
 

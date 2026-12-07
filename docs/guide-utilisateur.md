@@ -194,6 +194,40 @@ sélectionne un) ; la gomme de trait entier les efface aussi. Les symboles dépl
 leurs liaisons : sélectionnez-les ensemble. Chaque symbole reste droit quand on fait pivoter la
 sélection.
 
+## Graphiques et optique
+
+Le bouton **Graphique, repère et optique** du dock ouvre une fenêtre : l'aperçu est à gauche, les
+réglages à droite. **Insérer** pose la figure au milieu de la vue ; **Annuler** ou **Échap** ferme
+sans rien changer. Les boutons **Modèle** repartent d'un repère vide ou d'un banc d'optique.
+
+**Courbes.** Tapez une fonction après « y = », au clavier ou avec les touches à l'écran. La pastille
+change la couleur, le bouton à trait passe en pointillés, **✕** retire la courbe (12 au plus). Une
+formule mal écrite est signalée en rouge.
+
+| Pour écrire | Tapez |
+|---|---|
+| Puissance | `x^3`, `x²` |
+| Produit | `2x`, `2*x`, `3(x+1)` |
+| Quotient | `1/x`, `(x+1)/(x-2)` |
+| Racine, valeur absolue | `sqrt(x)` ou `√x`, `abs(x)` ou `\|x\|` |
+| Fonctions | `sin`, `cos`, `tan`, `ln`, `log`, `exp` |
+| Constantes | `pi` ou `π`, `e` |
+
+Les angles sont en radians. Seules les courbes de la forme y = f(x) sont tracées.
+
+**Repère.** Axes x et y, quadrillage, cadre, repère orthonormé (même échelle en x et en y), bornes,
+zoom, noms des axes, couleur et taille sur la page.
+
+**Éléments.** Lentilles convergente et divergente, miroirs concave, convexe et plan, objet, écran,
+point, texte et vecteur. Chacun se règle avec ses valeurs : position `x`, distance focale `f'`,
+hauteur… Avec un objet et une lentille (ou un miroir), l'image se construit seule ; **Tracer les
+rayons** ajoute les trois rayons principaux. La lumière vient de la gauche, et plusieurs lentilles
+se suivent.
+
+**Sur la page.** Avec le **lasso**, un clic dans la figure la sélectionne : on la déplace,
+l'agrandit, la copie ou la supprime, et **Modifier** rouvre sa fenêtre. Elle reste droite quand on
+fait pivoter la sélection. La gomme de trait entier l'efface si elle touche son tracé.
+
 ## Fonds de page
 
 **… ▸ Fond de page** (ou la palette) : uni, petits carreaux (5 mm), grands carreaux (8 mm), lignes,

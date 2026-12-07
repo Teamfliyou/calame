@@ -40,6 +40,10 @@ pub enum Command {
     Duplicate,
     /// Redresse les traits sélectionnés en formes parfaites.
     Straighten,
+    /// Ouvre la fenêtre de création d'un graphique ou d'un schéma d'optique.
+    OpenFigure,
+    /// Rouvre la figure sélectionnée pour la modifier.
+    EditFigure,
     /// Les favoris ont changé : à enregistrer.
     FavoritesChanged,
     /// La trousse a changé : à enregistrer.
@@ -829,6 +833,10 @@ pub fn dock(
                             pick_tool(tools, editor, tool);
                         }
                     }
+                    // Le graphique n'est pas un outil : un toucher ouvre sa fenêtre.
+                    if widgets::tool_button(ui, Icon::Graph, t("tool-figure"), false).clicked() {
+                        commands.push(Command::OpenFigure);
+                    }
                     ui.add_space(4.0);
                     widgets::vertical_separator(ui, 28.0, 0.0);
                     ui.add_space(4.0);
@@ -1418,6 +1426,7 @@ pub fn selection_bar(
     selection: Rect,
     canvas: Rect,
     color: Color,
+    can_edit_figure: bool,
 ) -> Vec<Command> {
     let mut commands = Vec::new();
     let above = selection.top() - 64.0 > canvas.top();
@@ -1475,30 +1484,12 @@ pub fn selection_bar(
                                 commands.push(command);
                             }
                         }
-                        let text = t("straighten");
-                        let galley = ui.painter().layout_no_wrap(
-                            text.to_owned(),
-                            theme::font(13.0, Weight::Medium),
-                            Color32::WHITE,
-                        );
-                        let (rect, response) = ui.allocate_exact_size(
-                            vec2(galley.size().x + 20.0, 36.0),
-                            Sense::click(),
-                        );
-                        if response.hovered() {
-                            ui.painter()
-                                .rect_filled(rect, 8.0, Color32::from_white_alpha(20));
-                        }
-                        ui.painter().galley(
-                            pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
-                            galley,
-                            Color32::WHITE,
-                        );
-                        if response
-                            .on_hover_text(t("straighten-hint"))
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
+                        if can_edit_figure
+                            && bar_text_button(ui, t("figure-edit"), t("figure-edit"))
                         {
+                            commands.push(Command::EditFigure);
+                        }
+                        if bar_text_button(ui, t("straighten"), t("straighten-hint")) {
                             commands.push(Command::Straighten);
                         }
                         let (sep, _) = ui.allocate_exact_size(vec2(9.0, 20.0), Sense::hover());
@@ -1520,6 +1511,30 @@ pub fn selection_bar(
                 });
         });
     commands
+}
+
+/// Bouton à texte de la barre de sélection ; `true` au clic.
+fn bar_text_button(ui: &mut Ui, text: &str, hint: &str) -> bool {
+    let galley = ui.painter().layout_no_wrap(
+        text.to_owned(),
+        theme::font(13.0, Weight::Medium),
+        Color32::WHITE,
+    );
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(galley.size().x + 20.0, 36.0), Sense::click());
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(rect, 8.0, Color32::from_white_alpha(20));
+    }
+    ui.painter().galley(
+        pos2(rect.left() + 10.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        Color32::WHITE,
+    );
+    response
+        .on_hover_text(hint)
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 fn dark_icon(ui: &mut Ui, icon: Icon, label: &str, color: Color32) -> egui::Response {
