@@ -144,7 +144,8 @@ impl Stroke {
         Some(pieces)
     }
 
-    /// Lisse le tracé par une spline de Catmull-Rom (`subdivisions` points par segment).
+    /// Lisse le tracé : le tremblement dû aux pixels est gommé, puis une spline de Catmull-Rom
+    /// relie les points (`subdivisions` points par segment).
     ///
     /// Les angles vifs (plus de 55° de virage) restent vifs : la spline ne les arrondit pas, ce
     /// qui garde nets les coins d'un rectangle ou d'une flèche reconnus.
@@ -153,18 +154,8 @@ impl Stroke {
         if n < 3 || subdivisions < 2 {
             return self.points.clone();
         }
-        let pts = &self.points;
-        let is_corner = |i: usize| {
-            if i == 0 || i + 1 >= n {
-                return false;
-            }
-            let (a, b, c) = (pts[i - 1].pos, pts[i].pos, pts[i + 1].pos);
-            let (v1, v2) = ((b.x - a.x, b.y - a.y), (c.x - b.x, c.y - b.y));
-            let (l1, l2) = (v1.0.hypot(v1.1), v2.0.hypot(v2.1));
-            l1 > f32::EPSILON
-                && l2 > f32::EPSILON
-                && (v1.0 * v2.0 + v1.1 * v2.1) / (l1 * l2) < CORNER_COS
-        };
+        let pts = steadied(&self.points);
+        let is_corner = |i: usize| is_corner(&pts, i);
         let mut out = Vec::with_capacity((n - 1) * subdivisions + 1);
         for i in 0..n - 1 {
             let (p1, p2) = (pts[i], pts[i + 1]);
@@ -198,6 +189,52 @@ impl Stroke {
 
 /// Cosinus de l'angle de virage au-delà duquel un point est un coin (55°).
 const CORNER_COS: f32 = 0.573_576_4;
+/// Longueur minimale des deux côtés d'un coin : en dessous, un virage brusque n'est qu'une
+/// marche d'escalier entre deux pixels.
+const CORNER_LEG: f32 = 3.0;
+/// Seuls les points échantillonnés de près sont stabilisés : les formes, aux points espacés, ne
+/// bougent pas.
+const JITTER_LEG: f32 = 6.0;
+/// Déplacement maximal d'un point stabilisé, en unités de page : la forme de l'écriture reste.
+const JITTER_REACH: f32 = 0.8;
+const JITTER_PASSES: usize = 3;
+
+fn is_corner(pts: &[StrokePoint], i: usize) -> bool {
+    if i == 0 || i + 1 >= pts.len() {
+        return false;
+    }
+    let (a, b, c) = (pts[i - 1].pos, pts[i].pos, pts[i + 1].pos);
+    let (v1, v2) = ((b.x - a.x, b.y - a.y), (c.x - b.x, c.y - b.y));
+    let (l1, l2) = (v1.0.hypot(v1.1), v2.0.hypot(v2.1));
+    l1 >= CORNER_LEG && l2 >= CORNER_LEG && (v1.0 * v2.0 + v1.1 * v2.1) / (l1 * l2) < CORNER_COS
+}
+
+/// Rapproche chaque point de ses voisins, sans toucher aux extrémités ni aux coins. Le trait
+/// enregistré n'est pas modifié : seul son dessin l'est.
+fn steadied(points: &[StrokePoint]) -> Vec<StrokePoint> {
+    let mut out = points.to_vec();
+    for _ in 0..JITTER_PASSES {
+        let before = out.clone();
+        for i in 1..before.len().saturating_sub(1) {
+            let (a, b, c) = (before[i - 1], before[i], before[i + 1]);
+            if a.pos.distance(b.pos) > JITTER_LEG
+                || b.pos.distance(c.pos) > JITTER_LEG
+                || is_corner(&before, i)
+            {
+                continue;
+            }
+            let mut pos = a.pos.lerp(c.pos, 0.5).lerp(b.pos, 0.5);
+            let origin = points[i].pos;
+            let moved = origin.distance(pos);
+            if moved > JITTER_REACH {
+                pos = origin.lerp(pos, JITTER_REACH / moved);
+            }
+            out[i].pos = pos;
+            out[i].pressure = (a.pressure + 2.0 * b.pressure + c.pressure) * 0.25;
+        }
+    }
+    out
+}
 
 fn catmull_rom(p0: f32, p1: f32, p2: f32, p3: f32, t: f32) -> f32 {
     let t2 = t * t;
@@ -316,6 +353,27 @@ mod tests {
         for p in s.smoothed(8) {
             assert!(p.pos.x >= -1e-4 && p.pos.x <= 10.0001, "x = {}", p.pos.x);
             assert!(p.pos.y >= -1e-4 && p.pos.y <= 10.0001, "y = {}", p.pos.y);
+        }
+    }
+
+    #[test]
+    fn pixel_staircases_are_ironed_out() {
+        let mut s = Stroke::new(Brush::default());
+        // Une pente douce relevée au pixel près : des marches à 90°.
+        for i in 0..20 {
+            s.push(pt(i as f32, (i / 2) as f32));
+            s.push(pt(i as f32 + 1.0, (i / 2) as f32));
+        }
+        let wobble = |points: &[StrokePoint]| {
+            points[4..points.len() - 4]
+                .iter()
+                .map(|p| (p.pos.y - (p.pos.x * 0.5 - 0.25)).abs())
+                .fold(0.0_f32, f32::max)
+        };
+        let out = s.smoothed(4);
+        assert!(wobble(&out) < wobble(&s.points) * 0.6, "{}", wobble(&out));
+        for (i, p) in s.points.iter().enumerate() {
+            assert!(out[i * 4].pos.distance(p.pos) <= JITTER_REACH + 1e-4);
         }
     }
 

@@ -1982,36 +1982,57 @@ fn paint_stroke(
     // Un surligneur translucide ne doit pas s'assombrir là où les cercles se recouvrent :
     // on ne met donc des extrémités rondes que pour le stylo.
     let round_caps = stroke.brush.kind == BrushKind::Pen;
-    let mut mesh = Mesh::default();
-    let uv = egui::epaint::WHITE_UV;
-    for (i, &(p, r)) in screen.iter().enumerate() {
-        let prev = screen[i.saturating_sub(1)].0;
-        let next = screen[(i + 1).min(screen.len() - 1)].0;
-        let dir = (next - prev).normalized();
-        let normal = Vec2::new(-dir.y, dir.x) * r;
-        mesh.vertices.push(Vertex {
-            pos: p + normal,
-            uv,
-            color,
-        });
-        mesh.vertices.push(Vertex {
-            pos: p - normal,
-            uv,
-            color,
-        });
-        if i > 0 {
-            let b = (i * 2) as u32;
-            mesh.indices
-                .extend_from_slice(&[b - 2, b - 1, b, b - 1, b + 1, b]);
-        }
-    }
-    painter.add(Shape::mesh(mesh));
+    let feather = 1.0 / painter.ctx().pixels_per_point();
+    painter.add(Shape::mesh(ribbon(&screen, color, feather)));
     if round_caps {
         painter.circle_filled(first, first_r, color);
         if let Some(&(last, last_r)) = screen.last() {
             painter.circle_filled(last, last_r, color);
         }
+        // Les virages serrés sont arrondis, sinon le ruban s'y pince.
+        if opacity >= 1.0 && stroke.brush.color.a == u8::MAX {
+            for w in screen.windows(3) {
+                let (before, after) = (w[1].0 - w[0].0, w[2].0 - w[1].0);
+                if before.normalized().dot(after.normalized()) < 0.5 {
+                    painter.circle_filled(w[1].0, w[1].1, color);
+                }
+            }
+        }
     }
+}
+
+/// Ruban d'épaisseur variable (`(centre, demi-épaisseur)`), aux bords adoucis sur `feather`
+/// (un pixel de l'écran) : egui n'anticrénèle pas les maillages, qui paraîtraient en escalier.
+fn ribbon(line: &[(Pos2, f32)], color: Color32, feather: f32) -> Mesh {
+    let mut mesh = Mesh::default();
+    let uv = egui::epaint::WHITE_UV;
+    for (i, &(p, r)) in line.iter().enumerate() {
+        let prev = line[i.saturating_sub(1)].0;
+        let next = line[(i + 1).min(line.len() - 1)].0;
+        let dir = (next - prev).normalized();
+        let normal = Vec2::new(-dir.y, dir.x);
+        let solid = normal * (r - feather * 0.5).max(0.0);
+        let edge = normal * (r + feather * 0.5);
+        // Un trait plus fin qu'un pixel pâlit au lieu de s'élargir.
+        let core = color.gamma_multiply((2.0 * r / feather).min(1.0));
+        for (pos, color) in [
+            (p + edge, Color32::TRANSPARENT),
+            (p + solid, core),
+            (p - solid, core),
+            (p - edge, Color32::TRANSPARENT),
+        ] {
+            mesh.vertices.push(Vertex { pos, uv, color });
+        }
+        if i > 0 {
+            let b = (i * 4) as u32;
+            for side in 0..3 {
+                let (a, c) = (b - 4 + side, b + side);
+                mesh.indices
+                    .extend_from_slice(&[a, a + 1, c, a + 1, c + 1, c]);
+            }
+        }
+    }
+    mesh
 }
 
 #[cfg(test)]
@@ -2042,6 +2063,17 @@ mod tests {
             sweep(Point2::new(1.0, 1.0), Point2::new(1.0, 1.0), 5.0).count(),
             1
         );
+    }
+
+    #[test]
+    fn stroke_edges_fade_out_over_one_pixel() {
+        let line = [(Pos2::new(0.0, 0.0), 3.0), (Pos2::new(10.0, 0.0), 3.0)];
+        let mesh = ribbon(&line, Color32::BLACK, 1.0);
+        let heights: Vec<f32> = mesh.vertices.iter().take(4).map(|v| v.pos.y).collect();
+        assert_eq!(heights, [3.5, 2.5, -2.5, -3.5]);
+        assert_eq!(mesh.vertices[0].color, Color32::TRANSPARENT);
+        assert_eq!(mesh.vertices[1].color, Color32::BLACK);
+        assert_eq!(mesh.indices.len(), 18);
     }
 
     #[test]

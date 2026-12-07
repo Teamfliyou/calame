@@ -3,6 +3,12 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), et le projet suit le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.6.1]
+
+### Corrigé
+- **Écriture lissée** : le bord des traits n'est plus en escalier à l'écran, et le tremblement dû
+  aux pixels est gommé, à l'écran comme à l'export. Les notes déjà écrites en profitent aussi.
+
 ## [1.6.0]
 
 ### Ajouté
