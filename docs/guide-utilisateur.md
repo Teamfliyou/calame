@@ -87,6 +87,22 @@ La page est posée sur un bureau ; elle grandit vers le bas avec ce que vous éc
 molette** zoome, la **molette** fait défiler, le **bouton du milieu** déplace la vue. La pastille en
 bas à droite (« − 100 % + ») zoome ; un clic sur le pourcentage recentre la page.
 
+**Sur écran tactile**, écartez ou resserrez deux doigts pour zoomer, glissez-les pour vous déplacer.
+Dès qu'un stylet a servi, un doigt seul fait aussi défiler la page ; décochez **Le doigt déplace la
+page** (Réglages ou menu **…**) pour écrire au doigt.
+
+### Boutons du stylet et de la tablette
+
+| Geste | Effet par défaut |
+|---|---|
+| Premier bouton du stylet tenu, ou clic droit | Gomme |
+| Second bouton du stylet tenu, ou clic molette | Déplacer la page |
+| Stylet retourné (côté gomme) | Gomme |
+
+Le menu **Boutons du stylet** propose pour chaque bouton : gomme, lasso, déplacer la page, annuler ou
+rien. Si un bouton de votre tablette ne réagit pas, réglez-le sur « clic droit » ou « clic molette »
+dans le logiciel de la tablette.
+
 ### Page infinie ou feuille A4
 
 Le curseur **∞ | A4** de la barre du haut règle **la page ouverte seulement** : page infinie, qui
@@ -313,6 +329,7 @@ téléchargement. Aucune note n'est envoyée.
 | Échap | Fermer la bulle, désélectionner, quitter la concentration |
 | Ctrl + molette | Zoom |
 | Molette | Défiler |
-| Bouton du milieu | Déplacer la vue |
+| Bouton du milieu | Déplacer la vue (réglable) |
+| Clic droit maintenu | Gomme (réglable) |
 
 Les raccourcis sont suspendus pendant la saisie d'un texte ou d'un nom.

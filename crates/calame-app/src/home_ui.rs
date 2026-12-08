@@ -19,9 +19,8 @@ use crate::icons::{self, Icon};
 use crate::library_ui::{node_color, page_order, Action};
 use crate::theme::{self, Weight};
 use crate::thumbs::{self, ThumbSource};
-use crate::toolbar::{
-    background_key, dock_position_menu, palm_rejection_item, Command, DockPosition,
-};
+use crate::toolbar::{background_key, dock_position_menu, input_items, Command, DockPosition};
+use crate::tools::InputPrefs;
 use crate::widgets::{self, Button, ButtonStyle};
 
 /// Rubrique de la barre latérale.
@@ -133,7 +132,7 @@ pub struct HomeData<'a> {
     pub papers: &'a HashMap<NodeId, Background>,
     pub dark: bool,
     pub dock_position: DockPosition,
-    pub palm_rejection: bool,
+    pub input: InputPrefs,
     /// Des fichiers sont tirés au-dessus de la fenêtre.
     pub dragging_files: bool,
 }
@@ -365,7 +364,7 @@ fn sidebar(ui: &mut Ui, state: &mut HomeState, data: &HomeData<'_>, actions: &mu
                 ui.separator();
                 let mut commands = Vec::new();
                 dock_position_menu(ui, data.dock_position, &mut commands);
-                palm_rejection_item(ui, data.palm_rejection, &mut commands);
+                input_items(ui, data.input, &mut commands);
                 if ui.button(t("shortcuts")).clicked() {
                     commands.push(Command::OpenShortcuts);
                     ui.close();

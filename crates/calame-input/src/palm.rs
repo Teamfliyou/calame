@@ -103,16 +103,25 @@ pub mod windows {
     use std::sync::{LazyLock, Mutex};
     use std::time::Instant;
 
-    use windows_sys::Win32::UI::Input::Pointer::GetPointerType;
+    use windows_sys::Win32::UI::Input::Pointer::{
+        GetPointerPenInfo, GetPointerType, POINTER_PEN_INFO,
+    };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         MSG, PT_PEN, PT_TOUCH, WM_POINTERDOWN, WM_POINTERENTER, WM_POINTERLEAVE, WM_POINTERUP,
         WM_POINTERUPDATE,
     };
 
     use super::{Contact, PalmFilter, Phase};
+    use crate::pen;
 
     /// `POINTER_FLAG_INRANGE` : le stylet est assez près de l'écran pour être détecté.
     const FLAG_IN_RANGE: u32 = 0x0000_0002;
+    /// `POINTER_FLAG_SECONDBUTTON` et `POINTER_FLAG_THIRDBUTTON`.
+    const FLAG_SECOND_BUTTON: u32 = 0x0000_0020;
+    const FLAG_THIRD_BUTTON: u32 = 0x0000_0040;
+    /// `PEN_FLAG_BARREL`, `PEN_FLAG_INVERTED` et `PEN_FLAG_ERASER`.
+    const PEN_BARREL: u32 = 0x0000_0001;
+    const PEN_ERASER_END: u32 = 0x0000_0002 | 0x0000_0004;
 
     static FILTER: LazyLock<Mutex<PalmFilter>> = LazyLock::new(|| Mutex::new(PalmFilter::new()));
     static ENABLED: AtomicBool = AtomicBool::new(true);
@@ -120,6 +129,21 @@ pub mod windows {
     /// Active ou coupe le rejet de la paume (réglage de l'utilisateur).
     pub fn set_enabled(enabled: bool) {
         ENABLED.store(enabled, Ordering::Relaxed);
+    }
+
+    /// Relève les boutons et l'extrémité gomme du stylet, que `winit` ne transmet pas.
+    fn note_pen(id: u32, flags: u32, down: bool) {
+        // SAFETY : une structure C de nombres et de poignées ; tout à zéro y est valide.
+        let mut info: POINTER_PEN_INFO = unsafe { std::mem::zeroed() };
+        // SAFETY : `info` est une variable locale valide pour l'écriture.
+        let known = unsafe { GetPointerPenInfo(id, &mut info) } != 0;
+        let pen_flags = if known { info.penFlags } else { 0 };
+        let buttons = pen::Buttons {
+            first: pen_flags & PEN_BARREL != 0 || flags & FLAG_SECOND_BUTTON != 0,
+            second: flags & FLAG_THIRD_BUTTON != 0,
+            eraser: pen_flags & PEN_ERASER_END != 0,
+        };
+        pen::tracker().pen(Instant::now(), id, buttons, down);
     }
 
     /// À donner à `EventLoopBuilder::with_msg_hook` : renvoie `true` pour les messages à jeter.
@@ -150,6 +174,11 @@ pub mod windows {
             PT_TOUCH => Contact::Finger,
             _ => Contact::Other,
         };
+        match contact {
+            Contact::Pen => note_pen(id, flags, phase == Phase::Down),
+            Contact::Finger => pen::tracker().not_a_pen(id),
+            Contact::Other => {}
+        }
         let Ok(mut filter) = FILTER.lock() else {
             return false;
         };

@@ -43,7 +43,7 @@ use library_ui::{Action, SidebarState};
 use palette_ui::{PaletteData, PaletteState};
 use thumbs::{ThumbSource, Thumbs};
 use toolbar::{Command, DockPosition, EditorState, EditorUi, SaveState};
-use tools::{Tool, ToolSettings};
+use tools::{PenAction, Tool, ToolSettings};
 
 /// Délai sans modification avant l'enregistrement automatique de la page ouverte.
 const AUTOSAVE_DELAY: Duration = Duration::from_secs(1);
@@ -303,9 +303,21 @@ impl CalameApp {
             self.tools.infinite_page = text != "a4";
         }
         if let Some(text) = read(self, "palm-rejection") {
-            self.tools.palm_rejection = text != "0";
+            self.tools.input.palm_rejection = text != "0";
         }
-        self.set_palm_rejection(self.tools.palm_rejection);
+        self.set_palm_rejection(self.tools.input.palm_rejection);
+        if let Some(text) = read(self, "finger-pan") {
+            self.tools.input.finger_pan = Some(text == "1");
+        }
+        if let Some(text) = read(self, "pen-seen") {
+            self.tools.input.pen_seen = text == "1";
+        }
+        if let Some(action) = read(self, "pen-button-1").and_then(|t| PenAction::from_setting(&t)) {
+            self.tools.input.first_button = action;
+        }
+        if let Some(action) = read(self, "pen-button-2").and_then(|t| PenAction::from_setting(&t)) {
+            self.tools.input.second_button = action;
+        }
         if let Some(text) = read(self, "dock-position") {
             self.editor.dock_position = DockPosition::from_setting(&text);
         }
@@ -327,7 +339,7 @@ impl CalameApp {
 
     /// Règle le rejet de la paume, dans l'application et dans la couche d'entrée du système.
     fn set_palm_rejection(&mut self, on: bool) {
-        self.tools.palm_rejection = on;
+        self.tools.input.palm_rejection = on;
         #[cfg(windows)]
         calame_input::palm::windows::set_enabled(on);
     }
@@ -828,6 +840,19 @@ impl CalameApp {
                 self.set_palm_rejection(on);
                 self.save_setting("palm-rejection", if on { "1" } else { "0" });
             }
+            Command::SetFingerPan(on) => {
+                self.tools.input.finger_pan = Some(on);
+                self.save_setting("finger-pan", if on { "1" } else { "0" });
+            }
+            Command::SetPenButton(second, action) => {
+                let (slot, key) = if second {
+                    (&mut self.tools.input.second_button, "pen-button-2")
+                } else {
+                    (&mut self.tools.input.first_button, "pen-button-1")
+                };
+                *slot = action;
+                self.save_setting(key, action.as_setting());
+            }
             Command::SetDockPosition(position) => {
                 self.editor.dock_position = position;
                 self.editor.bubble = false;
@@ -1232,7 +1257,7 @@ impl CalameApp {
             zoom: self.canvas.view.zoom,
             background: self.background,
             dock_position: self.editor.dock_position,
-            palm_rejection: self.tools.palm_rejection,
+            input: self.tools.input,
             infinite_page: self.tools.infinite_page,
         }
     }
@@ -1290,6 +1315,11 @@ impl CalameApp {
                         ));
                     });
             }
+        }
+        // Dès qu'un stylet a servi, le doigt seul déplace la page (réglage modifiable).
+        if !self.tools.input.pen_seen && calame_input::pen::seen() {
+            self.tools.input.pen_seen = true;
+            self.save_setting("pen-seen", "1");
         }
         self.load_page_images(&ctx);
         let backdrop = self.backdrop();
@@ -1611,7 +1641,7 @@ impl eframe::App for CalameApp {
                     papers: &self.papers,
                     dark,
                     dock_position: self.editor.dock_position,
-                    palm_rejection: self.tools.palm_rejection,
+                    input: self.tools.input,
                     dragging_files,
                 };
                 actions = home_ui::show(ui, &mut self.home, &data, &mut thumbs);

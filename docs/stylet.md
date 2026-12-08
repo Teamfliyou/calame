@@ -17,29 +17,25 @@ La pression règle l'épaisseur du stylo (de 25 % à 100 % de l'épaisseur chois
 | Position | Vérifié | Attendu | Attendu |
 | Pression | Vérifié sur la machine de développement | Non vérifié | Non vérifié |
 | Inclinaison | Non utilisée (toujours absente) | Non utilisée | Non utilisée |
-| Bouton du stylet | Non géré | Non géré | Non géré |
-| Extrémité gomme | Non gérée | Non gérée | Non gérée |
+| Boutons du stylet | Gérés (non vérifiés sur matériel) | Non gérés | Non gérés |
+| Extrémité gomme | Gérée (non vérifiée sur matériel) | Non gérée | Non gérée |
 | Rejet de la paume | Géré (non vérifié sur matériel) | Non géré | Non géré |
 
 « Vérifié » signifie qu'un utilisateur a testé la pression avec un stylet sous Windows 11 et que
 l'épaisseur suit bien la pression. Les modèles de stylet et de tablette testés ne sont pas recensés :
 si vous essayez Calame avec une Wacom, une Surface Pen ou autre, dites-nous ce qui marche.
 
-## Ce qui manque et pourquoi
+## Boutons, gomme et doigts (Windows)
 
-`winit` n'expose pas de façon fiable le bouton du stylet, l'extrémité gomme, l'inclinaison ni le
-type de pointeur (stylet ou doigt) selon les plateformes. Sans le type de pointeur, on ne peut pas
-écarter la paume : un contact tactile sans force est indiscernable d'un stylet.
+`winit` ne transmet que la position et la pression. Calame lit donc les messages `WM_POINTER*`
+(`calame-input::pen`) pour savoir si un contact est un stylet et quels boutons il porte. Le premier
+bouton et le côté gomme sont signalés par Windows ; le second bouton ne l'est que par certains
+pilotes. Les tablettes qui envoient un clic droit ou un clic molette sont prises en charge aussi.
 
-La solution prévue est une couche d'accès natif dans la crate `calame-input`, qui produit des
-`PointerSample` (position, pression, inclinaison, bouton, gomme, type) indépendants de la plateforme :
+## Ce qui manque
 
-- **Windows** : événements `WM_POINTER` (Windows Ink), via un sous-classement de la fenêtre. Ils
-  donnent le type de pointeur, la pression, l'inclinaison, les boutons et la gomme ;
-- **Linux** : XInput2 sur X11, protocole `tablet-v2` sur Wayland (ou libinput) ;
-- **macOS** : `NSEvent` (pression, inclinaison, sous-type tablette, gomme).
-
-Cette couche n'est pas écrite. `calame-input` ne contient pour l'instant que les types communs.
+L'inclinaison n'est pas utilisée. Sous Linux (XInput2, `tablet-v2`) et macOS (`NSEvent`), rien ne
+distingue encore un stylet d'un doigt : un contact écrit, deux zooment.
 
 ## Rejet de la paume (Windows)
 

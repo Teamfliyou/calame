@@ -4,6 +4,8 @@
 //! alimenter ces types ; l'interface ne dépend que de `PointerSample`.
 
 pub mod palm;
+pub mod pen;
+pub mod touch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PointerKind {

@@ -9,7 +9,9 @@ use crate::files::ExportFormat;
 use crate::i18n::t;
 use crate::icons::{self, Icon};
 use crate::theme::{self, Weight};
-use crate::tools::{PenPreset, Tool, ToolSettings, HIGHLIGHTER_WIDTHS, PALETTE, PEN_WIDTHS};
+use crate::tools::{
+    InputPrefs, PenAction, PenPreset, Tool, ToolSettings, HIGHLIGHTER_WIDTHS, PALETTE, PEN_WIDTHS,
+};
 use crate::widgets::{self, Button, ButtonStyle};
 
 /// Ce que l'interface de l'éditeur demande à l'application (le reste est modifié directement).
@@ -26,6 +28,10 @@ pub enum Command {
     SetDockPosition(DockPosition),
     /// Active ou coupe le rejet de la paume : à enregistrer.
     SetPalmRejection(bool),
+    /// Le doigt seul déplace la page au lieu d'écrire : à enregistrer.
+    SetFingerPan(bool),
+    /// Action du premier (`false`) ou du second (`true`) bouton du stylet : à enregistrer.
+    SetPenButton(bool, PenAction),
     /// Ouvre la fenêtre des raccourcis des outils.
     OpenShortcuts,
     /// Cherche une nouvelle version de Calame.
@@ -112,7 +118,7 @@ pub struct EditorState {
     pub zoom: f32,
     pub background: Background,
     pub dock_position: DockPosition,
-    pub palm_rejection: bool,
+    pub input: InputPrefs,
     /// Page infinie (vrai) ou feuille A4 fixe (faux).
     pub infinite_page: bool,
 }
@@ -200,14 +206,42 @@ pub fn dock_position_menu(ui: &mut Ui, current: DockPosition, commands: &mut Vec
     });
 }
 
-/// Case du rejet de la paume (réglages et menu « … » de l'éditeur).
-pub fn palm_rejection_item(ui: &mut Ui, current: bool, commands: &mut Vec<Command>) {
-    let mut value = current;
-    let response = ui.checkbox(&mut value, t("palm-rejection"));
+/// Réglages du tactile et du stylet (réglages et menu « … » de l'éditeur).
+pub fn input_items(ui: &mut Ui, input: InputPrefs, commands: &mut Vec<Command>) {
+    let mut palm = input.palm_rejection;
+    let response = ui.checkbox(&mut palm, t("palm-rejection"));
     response.on_hover_text(t("palm-rejection-hint"));
-    if value != current {
-        commands.push(Command::SetPalmRejection(value));
+    if palm != input.palm_rejection {
+        commands.push(Command::SetPalmRejection(palm));
     }
+    if cfg!(windows) {
+        let mut pans = input.finger_pans();
+        let response = ui.checkbox(&mut pans, t("finger-pan"));
+        response.on_hover_text(t("finger-pan-hint"));
+        if pans != input.finger_pans() {
+            commands.push(Command::SetFingerPan(pans));
+        }
+    }
+    ui.menu_button(t("pen-buttons"), |ui| {
+        for (second, current, key) in [
+            (false, input.first_button, "pen-button-first"),
+            (true, input.second_button, "pen-button-second"),
+        ] {
+            ui.label(t(key));
+            for action in PenAction::ALL {
+                if ui
+                    .selectable_label(current == action, t(action.label_key()))
+                    .clicked()
+                {
+                    commands.push(Command::SetPenButton(second, action));
+                    ui.close();
+                }
+            }
+            if !second {
+                ui.separator();
+            }
+        }
+    });
 }
 
 /// Ancrage d'une fenêtre flottante de l'éditeur : `gap` est la distance au bord (haut ou bas) de
@@ -697,7 +731,7 @@ fn more_menu(ui: &mut Ui, state: &EditorState, commands: &mut Vec<Command>) {
     item(ui, true, "restore-backup", Command::RestoreBackup);
     ui.separator();
     dock_position_menu(ui, state.dock_position, commands);
-    palm_rejection_item(ui, state.palm_rejection, commands);
+    input_items(ui, state.input, commands);
 }
 
 // ---- Dock d'outils ----------------------------------------------------------------------

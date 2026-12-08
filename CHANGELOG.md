@@ -3,6 +3,25 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), et le projet suit le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.9.0]
+
+### Ajouté
+- **Écran tactile** : deux doigts zooment, dézooment et déplacent la page. Dès qu'un stylet a
+  servi, un doigt seul fait défiler et le stylet écrit ; la case « Le doigt déplace la page »
+  (Réglages ou menu **…**) change ce choix.
+- **Boutons du stylet** (Windows) : le premier bouton gomme et le second déplace la page, le temps
+  qu'il est tenu. Le menu « Boutons du stylet » permet de choisir : gomme, lasso, déplacer la page,
+  annuler ou rien.
+- **Stylet retourné** : le côté gomme efface.
+- Le **clic droit** et le **clic molette**, que beaucoup de tablettes graphiques envoient pour
+  leurs boutons, suivent les mêmes réglages.
+
+### Corrigé
+- Un second doigt posé pendant un trait ne fait plus sauter le trait d'un doigt à l'autre.
+
+### Modifié
+- Un clic droit maintenu sur la page gomme (réglable dans « Boutons du stylet »).
+
 ## [1.8.0]
 
 ### Modifié

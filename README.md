@@ -84,7 +84,7 @@ installé, installeur) ; le workflow `.github/workflows/release.yml` construit l
 | `calame-shapes` | Reconnaissance de formes, indépendante de l'interface |
 | `calame-storage` | Stockage SQLite : bibliothèque, pages, images, réglages, sauvegarde zip |
 | `calame-export` | Export SVG/PNG/PDF et import de PDF/images (`resvg`, `svg2pdf`, `hayro`) |
-| `calame-input` | Types d'entrée unifiée souris/tactile/stylet ; accès natif au stylet à écrire |
+| `calame-input` | Gestes tactiles, rejet de la paume et boutons du stylet (Windows) |
 | `calame-app` | Interface `egui`/`eframe`, canevas et outils |
 
 ## Documentation
@@ -98,9 +98,9 @@ installé, installeur) ; le workflow `.github/workflows/release.yml` construit l
 ## Limites connues
 
 - **Stylet** : la pression passe par les événements tactiles de `winit`/`egui` ; elle a été vérifiée sous
-  Windows seulement. Le bouton du stylet, l'extrémité gomme, l'inclinaison et le **rejet de la paume**
-  ne sont pas pris en charge : ils demandent un accès natif (`WM_POINTER`, XInput2, `NSEvent`) pas
-  encore écrit. Détails dans [docs/stylet.md](docs/stylet.md).
+  Windows seulement. Les boutons du stylet, l'extrémité gomme et le rejet de la paume sont gérés
+  sous Windows uniquement, et l'inclinaison n'est pas utilisée. Détails dans
+  [docs/stylet.md](docs/stylet.md).
 - **Reconnaissance d'écriture manuscrite** (notes cherchables) : non commencée.
 - Les instruments (règle, compas…) ne sont pas enregistrés dans la note.
 - La flèche reconnue se trace en un seul geste ; les PDF protégés par mot de passe ne s'importent pas.

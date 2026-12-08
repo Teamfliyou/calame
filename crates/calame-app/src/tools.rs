@@ -22,6 +22,89 @@ pub enum Tool {
     Grafcet,
 }
 
+/// Ce que fait un bouton du stylet (ou le clic droit et le clic molette d'une tablette).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PenAction {
+    /// Gomme tant que le bouton est tenu.
+    Eraser,
+    /// Entoure ou déplace une sélection tant que le bouton est tenu.
+    Lasso,
+    /// Déplace la page.
+    Pan,
+    /// Annule à chaque appui.
+    Undo,
+    Nothing,
+}
+
+impl PenAction {
+    pub const ALL: [PenAction; 5] = [
+        PenAction::Eraser,
+        PenAction::Lasso,
+        PenAction::Pan,
+        PenAction::Undo,
+        PenAction::Nothing,
+    ];
+
+    pub fn as_setting(self) -> &'static str {
+        match self {
+            PenAction::Eraser => "eraser",
+            PenAction::Lasso => "lasso",
+            PenAction::Pan => "pan",
+            PenAction::Undo => "undo",
+            PenAction::Nothing => "nothing",
+        }
+    }
+
+    pub fn from_setting(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.as_setting() == text)
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            PenAction::Eraser => "pen-action-eraser",
+            PenAction::Lasso => "pen-action-lasso",
+            PenAction::Pan => "pen-action-pan",
+            PenAction::Undo => "pen-action-undo",
+            PenAction::Nothing => "pen-action-nothing",
+        }
+    }
+}
+
+/// Réglages du tactile et du stylet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputPrefs {
+    /// Tant qu'un stylet est près de l'écran, les doigts et la paume n'écrivent pas.
+    pub palm_rejection: bool,
+    /// Choix de l'utilisateur ; `None` : le doigt déplace la page dès qu'un stylet a servi.
+    pub finger_pan: Option<bool>,
+    /// Un stylet a déjà été vu sur cette machine.
+    pub pen_seen: bool,
+    /// Premier bouton du stylet, ou clic droit.
+    pub first_button: PenAction,
+    /// Second bouton du stylet, ou clic molette.
+    pub second_button: PenAction,
+}
+
+impl Default for InputPrefs {
+    fn default() -> Self {
+        Self {
+            palm_rejection: true,
+            finger_pan: None,
+            pen_seen: false,
+            first_button: PenAction::Eraser,
+            second_button: PenAction::Pan,
+        }
+    }
+}
+
+impl InputPrefs {
+    /// Un doigt seul déplace-t-il la page (au lieu d'écrire) ?
+    pub fn finger_pans(&self) -> bool {
+        // Hors de Windows, rien ne distingue un stylet d'un doigt : le contact doit écrire.
+        cfg!(windows) && self.finger_pan.unwrap_or(self.pen_seen)
+    }
+}
+
 pub const PALETTE: [Color; 12] = [
     Color::rgb(0x15, 0x17, 0x1C),
     Color::rgb(0x2B, 0x2F, 0x38),
@@ -89,8 +172,8 @@ pub struct ToolSettings {
     pub favorites: Vec<Color>,
     /// Reconnaît chaque trait au relâchement (sinon : seulement après un maintien immobile).
     pub shape_recognition: bool,
-    /// Tant qu'un stylet est près de l'écran, les doigts et la paume n'écrivent pas.
-    pub palm_rejection: bool,
+    /// Écran tactile et boutons du stylet.
+    pub input: InputPrefs,
     /// Page sans limite de hauteur (vrai) ou feuille A4 fixe (faux) : format de la page ouverte.
     pub infinite_page: bool,
     /// Contenu du champ de saisie hexadécimale.
@@ -117,7 +200,7 @@ impl Default for ToolSettings {
             text_size: 20.0,
             favorites: Vec::new(),
             shape_recognition: false,
-            palm_rejection: true,
+            input: InputPrefs::default(),
             infinite_page: true,
             hex: DEFAULT_PENS[0].color.to_hex(),
             pens: DEFAULT_PENS.to_vec(),

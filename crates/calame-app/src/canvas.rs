@@ -12,6 +12,8 @@ use calame_core::{
     GrafcetSymbol, Handle, History, ImageBox, Instrument, InstrumentKind, Item, Page, Point2,
     Rect2, Similarity, Stroke, StrokePoint, TextBox, UNITS_PER_MM,
 };
+use calame_input::pen;
+use calame_input::touch::Fingers;
 use calame_shapes::{recognize_stroke, Recognized, ShapeKind};
 use egui::epaint::{TextShape, Vertex};
 use egui::{Color32, FontId, Mesh, Painter, Pos2, Rect, Sense, Shape, Vec2};
@@ -21,7 +23,7 @@ use crate::grafcet_editor::{self, Fields, Outcome};
 use crate::instruments_ui;
 use crate::render_cache::{RenderCache, SMOOTHING};
 use crate::theme;
-use crate::tools::{Tool, ToolSettings};
+use crate::tools::{PenAction, Tool, ToolSettings};
 
 /// Vue sur la page infinie : `offset` est le point de page affiché au coin haut-gauche.
 #[derive(Clone, Copy)]
@@ -53,7 +55,16 @@ impl View {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
     Mouse,
-    Touch,
+    /// Doigt ou stylet, avec l'identifiant du contact : chacun ne mène que son propre geste.
+    Touch(u64),
+}
+
+/// Geste de dessin ou de manipulation commencé par un doigt, qu'un second doigt peut reprendre.
+#[derive(Clone, Copy)]
+struct FingerStroke {
+    id: u64,
+    pos: Pos2,
+    since: Instant,
 }
 
 enum TransformOp {
@@ -79,6 +90,11 @@ struct Tap {
 
 enum Gesture {
     None,
+    /// Page tirée avec un bouton du stylet ou de la souris ; `last` est à l'écran.
+    Pan {
+        last: Pos2,
+        source: Source,
+    },
     Draw {
         stroke: Stroke,
         /// Bord d'instrument sur lequel le trait est guidé, s'il a commencé à son contact.
@@ -131,6 +147,7 @@ impl Gesture {
         match self {
             Self::None => None,
             Self::Draw { source, .. }
+            | Self::Pan { source, .. }
             | Self::EraseStroke { source, .. }
             | Self::EraseArea { source, .. }
             | Self::Lasso { source, .. }
@@ -199,7 +216,8 @@ impl SymbolEdit {
 }
 
 enum Event {
-    Down(Source, Pos2, f32),
+    /// La dernière valeur est l'action du bouton tenu, qui remplace l'outil le temps du geste.
+    Down(Source, Pos2, f32, Option<PenAction>),
     Move(Source, Pos2, f32),
     Up(Source, Pos2),
 }
@@ -223,6 +241,13 @@ pub struct Canvas {
     text_edit: Option<TextEdit>,
     symbol_edit: Option<SymbolEdit>,
     last_tool: Tool,
+    /// Doigts qui déplacent ou zooment la page.
+    fingers: Fingers,
+    finger_stroke: Option<FingerStroke>,
+    /// Contacts actuellement posés : tant qu'il y en a, la souris qu'ils imitent est ignorée.
+    touching: HashSet<u64>,
+    /// Bouton de souris qui mène le geste en cours.
+    mouse_button: egui::PointerButton,
     /// Règle, équerre, rapporteur et compas posés sur la page (non enregistrés avec elle).
     pub instruments: Vec<Instrument>,
     active_instrument: Option<usize>,
@@ -251,6 +276,10 @@ impl Default for Canvas {
             text_edit: None,
             symbol_edit: None,
             last_tool: Tool::Pen,
+            fingers: Fingers::default(),
+            finger_stroke: None,
+            touching: HashSet::new(),
+            mouse_button: egui::PointerButton::Primary,
             instruments: Vec::new(),
             active_instrument: None,
             viewport_center: Point2::default(),
@@ -289,6 +318,8 @@ const PLACED_IMAGE_MAX_WIDTH: f32 = PAGE_WIDTH * 0.9;
 const PASTED_TEXT_MAX_WIDTH: f32 = PAGE_WIDTH * 0.85;
 /// Distance à partir de laquelle un trait commençant près d'un bord s'y accroche, en pixels d'écran.
 const SNAP_PX: f32 = 16.0;
+/// Un second doigt posé avant ce délai annule le trait du premier : c'était un début de zoom.
+const SECOND_FINGER_DELAY: Duration = Duration::from_millis(350);
 /// Un appui est un toucher s'il dure moins que cela et ne bouge pas davantage (pixels d'écran).
 const TAP_TIME: Duration = Duration::from_millis(500);
 const TAP_SLOP_PX: f32 = 8.0;
@@ -585,7 +616,9 @@ impl Canvas {
         if !matches!(self.gesture, Gesture::None) {
             ui.ctx().request_repaint();
         }
-        if response.hovered() {
+        if matches!(self.gesture, Gesture::Pan { .. }) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if response.hovered() {
             ui.ctx().set_cursor_icon(match cx.tools.tool {
                 Tool::Text => egui::CursorIcon::Text,
                 Tool::Lasso | Tool::Instruments => egui::CursorIcon::Default,
@@ -655,9 +688,11 @@ impl Canvas {
         }
     }
 
-    /// Zoom (Ctrl + molette ou pincement), défilement (molette), déplacement (bouton du milieu).
+    /// Zoom (Ctrl + molette ou pavé tactile) et défilement (molette). Les doigts et les boutons
+    /// sont traités par `capture`.
     fn navigate(&mut self, ui: &egui::Ui, response: &egui::Response, origin: Pos2) {
-        if response.hovered() {
+        // egui tire aussi un zoom de deux doigts : il s'ajouterait à celui de `touch`.
+        if response.hovered() && !ui.input(|i| i.any_touches()) {
             let (zoom_delta, scroll) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta));
             if (zoom_delta - 1.0).abs() > f32::EPSILON {
                 if let Some(cursor) = response.hover_pos() {
@@ -670,9 +705,6 @@ impl Canvas {
                 self.view.offset -= scroll / self.view.zoom;
             }
         }
-        if response.dragged_by(egui::PointerButton::Middle) {
-            self.view.offset -= response.drag_delta() / self.view.zoom;
-        }
     }
 
     // ---- Entrées ------------------------------------------------------------------------
@@ -680,60 +712,228 @@ impl Canvas {
     /// Transforme les événements pointeur/tactile en gestes. Le tactile transporte la pression
     /// du stylet ; la souris utilise une pression constante.
     fn capture(&mut self, ui: &egui::Ui, response: &egui::Response, rect: Rect, cx: &mut Cx<'_>) {
-        let events = ui.input(|i| i.events.clone());
+        let (events, any_touches) = ui.input(|i| (i.events.clone(), i.any_touches()));
+        let touched = events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Touch { .. }));
+        // Un relâchement perdu (changement d'écran ou de fenêtre) ne doit pas rester en mémoire.
+        if !touched && !any_touches {
+            self.forget_touches();
+        }
+        // egui-winit imite la souris avec le premier contact : ces événements sont des doublons.
+        let emulated = touched || !self.touching.is_empty();
         for event in events {
-            let ev = match event {
+            match event {
                 egui::Event::PointerButton {
                     pos,
-                    button: egui::PointerButton::Primary,
+                    button,
                     pressed: true,
                     ..
-                } if response.contains_pointer() => Event::Down(Source::Mouse, pos, 0.5),
+                } if !emulated && response.contains_pointer() => {
+                    let action = match button {
+                        egui::PointerButton::Primary => None,
+                        egui::PointerButton::Secondary => Some(cx.tools.input.first_button),
+                        egui::PointerButton::Middle => Some(cx.tools.input.second_button),
+                        _ => continue,
+                    };
+                    if action == Some(PenAction::Nothing) || self.gesture.source().is_some() {
+                        continue;
+                    }
+                    if action == Some(PenAction::Undo) {
+                        self.undo_from_button(cx);
+                        continue;
+                    }
+                    self.mouse_button = button;
+                    self.handle(Event::Down(Source::Mouse, pos, 0.5, action), rect.min, cx);
+                }
                 egui::Event::PointerButton {
                     pos,
-                    button: egui::PointerButton::Primary,
+                    button,
                     pressed: false,
                     ..
-                } => Event::Up(Source::Mouse, pos),
-                egui::Event::PointerMoved(pos) => Event::Move(Source::Mouse, pos, 0.5),
+                } if !emulated && button == self.mouse_button => {
+                    self.handle(Event::Up(Source::Mouse, pos), rect.min, cx);
+                }
+                egui::Event::PointerMoved(pos) if !emulated => {
+                    self.handle(Event::Move(Source::Mouse, pos, 0.5), rect.min, cx);
+                }
                 egui::Event::Touch {
-                    phase, pos, force, ..
+                    id,
+                    phase,
+                    pos,
+                    force,
+                    ..
                 } => {
                     let pressure = force.map_or(0.5, |f| f.clamp(0.0, 1.0));
                     match phase {
-                        // Pas sous le dock, la bulle ou la barre de sélection posés sur la page.
-                        egui::TouchPhase::Start
+                        egui::TouchPhase::Start => {
+                            self.touching.insert(id.0);
+                            // Pas sous le dock, la bulle ou la barre de sélection posés sur la page.
                             if rect.contains(pos)
-                                && ui.ctx().layer_id_at(pos) == Some(ui.layer_id()) =>
-                        {
-                            Event::Down(Source::Touch, pos, pressure)
+                                && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())
+                            {
+                                self.touch_down(id.0, pos, pressure, rect.min, cx);
+                            }
                         }
-                        egui::TouchPhase::Start => continue,
-                        egui::TouchPhase::Move => Event::Move(Source::Touch, pos, pressure),
+                        egui::TouchPhase::Move => {
+                            self.touch_move(id.0, pos, pressure, rect.min, cx);
+                        }
                         egui::TouchPhase::End | egui::TouchPhase::Cancel => {
-                            Event::Up(Source::Touch, pos)
+                            self.touching.remove(&id.0);
+                            if !self.fingers.up(id.0) {
+                                self.handle(Event::Up(Source::Touch(id.0), pos), rect.min, cx);
+                            }
+                            if self.finger_stroke.is_some_and(|f| f.id == id.0) {
+                                self.finger_stroke = None;
+                            }
                         }
                     }
                 }
-                _ => continue,
+                egui::Event::WindowFocused(false) => self.forget_touches(),
+                _ => {}
+            }
+        }
+        // Boutons du stylet réglés sur « Annuler » : un appui suffit, même en survol.
+        let (first, second) = pen::take_presses();
+        let input = cx.tools.input;
+        if (first && input.first_button == PenAction::Undo)
+            || (second && input.second_button == PenAction::Undo)
+        {
+            self.undo_from_button(cx);
+        }
+    }
+
+    fn undo_from_button(&mut self, cx: &mut Cx<'_>) {
+        if matches!(self.gesture, Gesture::None) {
+            cx.history.undo(cx.page);
+        }
+    }
+
+    fn forget_touches(&mut self) {
+        self.touching.clear();
+        self.fingers.clear();
+        self.finger_stroke = None;
+    }
+
+    fn touch_down(&mut self, id: u64, pos: Pos2, pressure: f32, origin: Pos2, cx: &mut Cx<'_>) {
+        let source = Source::Touch(id);
+        if let Some(buttons) = pen::contact(id) {
+            // Le stylet passe devant les doigts : la main posée avant lui ne compte plus.
+            self.end_finger_stroke(cx);
+            self.fingers.clear();
+            let input = cx.tools.input;
+            let action = if buttons.eraser {
+                Some(PenAction::Eraser)
+            } else if buttons.first {
+                Some(input.first_button)
+            } else if buttons.second {
+                Some(input.second_button)
+            } else {
+                None
             };
-            self.handle(ev, rect.min, cx);
+            // « Rien » : le bouton ne change pas l'outil. « Annuler » : appliqué à l'appui.
+            match action {
+                Some(PenAction::Undo) => {}
+                Some(PenAction::Nothing) => {
+                    self.handle(Event::Down(source, pos, pressure, None), origin, cx);
+                }
+                _ => self.handle(Event::Down(source, pos, pressure, action), origin, cx),
+            }
+            return;
+        }
+        // Un doigt pendant que le stylet travaille : ignoré.
+        if matches!(self.gesture.source(), Some(Source::Touch(other)) if pen::contact(other).is_some())
+        {
+            return;
+        }
+        let at = (pos.x, pos.y);
+        if let Some(first) = self.finger_stroke {
+            // Second doigt : on passe au zoom, avec les deux.
+            self.end_finger_stroke(cx);
+            self.fingers.down(first.id, (first.pos.x, first.pos.y));
+            self.fingers.down(id, at);
+        } else if !self.fingers.is_empty()
+            || (cx.tools.input.finger_pans() && !self.finger_grabs(pos, origin, cx))
+        {
+            self.fingers.down(id, at);
+        } else {
+            self.handle(Event::Down(source, pos, pressure, None), origin, cx);
+            if self.gesture.source() == Some(source) {
+                self.finger_stroke = Some(FingerStroke {
+                    id,
+                    pos,
+                    since: Instant::now(),
+                });
+            }
+        }
+    }
+
+    fn touch_move(&mut self, id: u64, pos: Pos2, pressure: f32, origin: Pos2, cx: &mut Cx<'_>) {
+        if let Some(motion) = self.fingers.moved(id, (pos.x, pos.y)) {
+            let from = Pos2::new(motion.from.0, motion.from.1);
+            let to = Pos2::new(motion.to.0, motion.to.1);
+            let anchor = self.view.to_page(origin, from);
+            self.view.zoom = (self.view.zoom * motion.zoom).clamp(MIN_ZOOM, MAX_ZOOM);
+            self.view.offset = Vec2::new(anchor.x, anchor.y) - (to - origin) / self.view.zoom;
+            return;
+        }
+        if let Some(finger) = self.finger_stroke.as_mut().filter(|f| f.id == id) {
+            finger.pos = pos;
+        }
+        self.handle(Event::Move(Source::Touch(id), pos, pressure), origin, cx);
+    }
+
+    /// Termine le geste d'un doigt quand un autre contact le remplace : un début de trait est
+    /// abandonné, un trait déjà écrit est gardé.
+    fn end_finger_stroke(&mut self, cx: &mut Cx<'_>) {
+        let Some(finger) = self.finger_stroke.take() else {
+            return;
+        };
+        if self.gesture.source() != Some(Source::Touch(finger.id)) {
+            return;
+        }
+        if finger.since.elapsed() < SECOND_FINGER_DELAY {
+            self.gesture = Gesture::None;
+        } else {
+            self.on_up(cx);
+        }
+    }
+
+    /// Quand le doigt déplace la page, il peut quand même saisir un instrument ou la sélection.
+    fn finger_grabs(&self, pos: Pos2, origin: Pos2, cx: &Cx<'_>) -> bool {
+        let p = self.view.to_page(origin, pos);
+        match cx.tools.tool {
+            Tool::Instruments => {
+                let on_handle = self
+                    .active_instrument
+                    .and_then(|i| self.instruments.get(i))
+                    .is_some_and(|instrument| {
+                        instrument.handles().into_iter().any(|(_, at)| {
+                            pos.distance(self.view.to_screen(origin, at)) <= HANDLE_RADIUS
+                        })
+                    });
+                on_handle || self.instruments.iter().any(|i| i.contains(p))
+            }
+            Tool::Lasso => self
+                .selection_bounds(cx.page, None)
+                .is_some_and(|b| b.expand(ROTATE_HANDLE_OFFSET / self.view.zoom).contains(p)),
+            _ => false,
         }
     }
 
     fn handle(&mut self, event: Event, origin: Pos2, cx: &mut Cx<'_>) {
         match event {
-            Event::Down(source, pos, pressure) => {
+            Event::Down(source, pos, pressure, action) => {
                 if let Some(active) = self.gesture.source() {
                     // Une souris émulée par le tactile peut avoir démarré le geste juste avant :
                     // le tactile, plus riche (pression), prend le relais.
-                    if active == Source::Mouse && source == Source::Touch {
+                    if active == Source::Mouse && source != Source::Mouse {
                         self.gesture = Gesture::None;
                     } else {
                         return;
                     }
                 }
-                self.on_down(source, pos, pressure, origin, cx);
+                self.on_down(source, pos, pressure, action, origin, cx);
             }
             Event::Move(source, pos, pressure) => {
                 if self.gesture.source() == Some(source) {
@@ -749,11 +949,35 @@ impl Canvas {
         }
     }
 
-    fn on_down(&mut self, source: Source, pos: Pos2, pressure: f32, origin: Pos2, cx: &mut Cx<'_>) {
+    fn on_down(
+        &mut self,
+        source: Source,
+        pos: Pos2,
+        pressure: f32,
+        action: Option<PenAction>,
+        origin: Pos2,
+        cx: &mut Cx<'_>,
+    ) {
+        if action == Some(PenAction::Pan) {
+            self.gesture = Gesture::Pan { last: pos, source };
+            return;
+        }
         // Toucher la page valide un texte en cours de saisie.
         let typing_symbol = self.symbol_edit.is_some();
         self.commit_text(cx);
         let p = self.view.to_page(origin, pos);
+        match action {
+            Some(PenAction::Eraser) => {
+                self.start_eraser(cx.tools.eraser, source, p);
+                self.on_move(pos, pressure, origin, cx);
+                return;
+            }
+            Some(PenAction::Lasso) => {
+                self.lasso_down(source, pos, origin, cx);
+                return;
+            }
+            _ => {}
+        }
         // En mode A4, on n'écrit pas sur le bureau, hors de la feuille.
         if !cx.tools.infinite_page
             && matches!(
@@ -795,22 +1019,8 @@ impl Canvas {
                     };
                 }
             }
-            Tool::EraserStroke => {
-                self.selection.clear();
-                self.gesture = Gesture::EraseStroke {
-                    hits: HashSet::new(),
-                    last: p,
-                    source,
-                };
-                self.on_move(pos, pressure, origin, cx);
-            }
-            Tool::EraserArea => {
-                self.selection.clear();
-                self.gesture = Gesture::EraseArea {
-                    pieces: HashMap::new(),
-                    last: p,
-                    source,
-                };
+            Tool::EraserStroke | Tool::EraserArea => {
+                self.start_eraser(cx.tools.tool, source, p);
                 self.on_move(pos, pressure, origin, cx);
             }
             Tool::Lasso => self.lasso_down(source, pos, origin, cx),
@@ -838,6 +1048,24 @@ impl Canvas {
                 }
             }
         }
+    }
+
+    /// Commence à gommer, par traits entiers ou par zone selon `eraser`.
+    fn start_eraser(&mut self, eraser: Tool, source: Source, last: Point2) {
+        self.selection.clear();
+        self.gesture = if eraser == Tool::EraserArea {
+            Gesture::EraseArea {
+                pieces: HashMap::new(),
+                last,
+                source,
+            }
+        } else {
+            Gesture::EraseStroke {
+                hits: HashSet::new(),
+                last,
+                source,
+            }
+        };
     }
 
     fn instrument_down(&mut self, source: Source, pos: Pos2, origin: Pos2) {
@@ -1036,6 +1264,10 @@ impl Canvas {
         let radius = cx.tools.eraser_size * 0.5;
         match &mut self.gesture {
             Gesture::None => {}
+            Gesture::Pan { last, .. } => {
+                self.view.offset -= (pos - *last) / view.zoom;
+                *last = pos;
+            }
             Gesture::Draw {
                 stroke,
                 lock,
@@ -1143,7 +1375,7 @@ impl Canvas {
 
     fn on_up(&mut self, cx: &mut Cx<'_>) {
         match std::mem::replace(&mut self.gesture, Gesture::None) {
-            Gesture::None | Gesture::Instrument { .. } => {}
+            Gesture::None | Gesture::Pan { .. } | Gesture::Instrument { .. } => {}
             Gesture::GrafcetLine { kind, from, to, .. } => self.grafcet_up(kind, from, to, cx),
             Gesture::Draw {
                 stroke,
@@ -1492,7 +1724,11 @@ impl Canvas {
         self.paint_grafcet_preview(response, cx, view, origin, dark);
         self.paint_notice(ui, painter, rect);
         self.paint_selection(ui, painter, cx.page, transform, view, origin);
-        if matches!(cx.tools.tool, Tool::EraserStroke | Tool::EraserArea) {
+        let erasing = matches!(
+            self.gesture,
+            Gesture::EraseStroke { .. } | Gesture::EraseArea { .. }
+        );
+        if erasing || matches!(cx.tools.tool, Tool::EraserStroke | Tool::EraserArea) {
             if let Some(hover) = response.hover_pos() {
                 painter.circle_stroke(
                     hover,
