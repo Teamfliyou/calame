@@ -265,6 +265,11 @@ pub struct Canvas {
     sheet: Rect2,
     /// Feuille de base (A4 ou image de fond) à la dernière image : limite du mode A4.
     base_sheet: Rect2,
+    /// Dernière position (écran) et pression du trait en cours : le défilement au bord s'en sert
+    /// même quand le stylet ne bouge plus.
+    pen_screen: Option<(Pos2, f32)>,
+    /// Depuis quand le stylet est dans la zone de bord, pour ne pas défiler à un simple frôlement.
+    edge_since: Option<Instant>,
 }
 
 impl Default for Canvas {
@@ -295,6 +300,8 @@ impl Default for Canvas {
                 min: Point2::new(0.0, 0.0),
                 max: Point2::new(PAGE_WIDTH, PAGE_HEIGHT),
             },
+            pen_screen: None,
+            edge_since: None,
         }
     }
 }
@@ -330,6 +337,15 @@ const HOLD_DELAY: Duration = Duration::from_millis(600);
 /// Déplacement toléré pendant le maintien, en pixels d'écran.
 const HOLD_SLOP_PX: f32 = 3.0;
 const NOTICE_DURATION: Duration = Duration::from_millis(2500);
+/// Largeur de la zone de bord qui déclenche le défilement, en pixels d'écran (bornes).
+const EDGE_ZONE_MIN_PX: f32 = 40.0;
+const EDGE_ZONE_MAX_PX: f32 = 96.0;
+/// Le stylet doit rester ce temps dans la zone avant que la page ne bouge : un frôlement ne défile pas.
+const EDGE_DWELL: Duration = Duration::from_millis(200);
+/// Vitesse maximale (pixels d'écran par seconde, stylet tout au bord) selon le réglage 1, 2, 3.
+const EDGE_SPEEDS: [f32; 3] = [260.0, 520.0, 950.0];
+/// Débord autorisé autour de la feuille, en pixels d'écran.
+const EDGE_OVERSCROLL_PX: f32 = 120.0;
 
 fn color32(c: Color) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a)
@@ -608,6 +624,7 @@ impl Canvas {
             self.selection.clear();
         }
         self.capture(ui, &response, rect, &mut cx);
+        self.edge_scroll(ui, rect, &mut cx);
         self.detect_hold();
         self.paint(ui, &response, rect, &cx, backdrop);
         self.text_editor(ui, origin, &mut cx);
@@ -662,6 +679,77 @@ impl Canvas {
             .filter_map(|item| self.render_cache.bounds(item))
             .reduce(Rect2::union);
         paper_rect(base, content)
+    }
+
+    /// Fait défiler la page quand on écrit près d'un bord : la vitesse croît avec la proximité du
+    /// bord (le rythme reste celui de la main) et s'arrête dès que le stylet s'éloigne ou se lève.
+    fn edge_scroll(&mut self, ui: &egui::Ui, rect: Rect, cx: &mut Cx<'_>) {
+        let level = cx.tools.input.edge_scroll;
+        let drawing = matches!(self.gesture, Gesture::Draw { .. });
+        let Some((pos, pressure)) = self.pen_screen.filter(|_| drawing && level > 0) else {
+            self.edge_since = None;
+            if !drawing {
+                self.pen_screen = None;
+            }
+            return;
+        };
+        let zone =
+            (rect.width().min(rect.height()) * 0.08).clamp(EDGE_ZONE_MIN_PX, EDGE_ZONE_MAX_PX);
+        // Profondeur dans la zone, de 0 (limite) à 1 (au bord ou au-delà), avec le sens.
+        let depth = |value: f32, min: f32, max: f32| -> f32 {
+            if value < min + zone {
+                -((min + zone - value) / zone).clamp(0.0, 1.0)
+            } else if value > max - zone {
+                ((value - (max - zone)) / zone).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }
+        };
+        let dir = Vec2::new(
+            depth(pos.x, rect.left(), rect.right()),
+            depth(pos.y, rect.top(), rect.bottom()),
+        );
+        if dir == Vec2::ZERO {
+            self.edge_since = None;
+            return;
+        }
+        let since = *self.edge_since.get_or_insert_with(Instant::now);
+        if since.elapsed() < EDGE_DWELL {
+            return;
+        }
+        let dt = ui.input(|i| i.stable_dt).min(0.05);
+        let top_speed = EDGE_SPEEDS[usize::from(level.clamp(1, 3)) - 1];
+        // Courbe douce : très lent à l'entrée de la zone, pleine vitesse seulement au bord.
+        let step = |d: f32| d.signum() * d.abs().powi(2) * top_speed * dt / self.view.zoom;
+        let before = self.view.offset;
+        let mut next = before + Vec2::new(step(dir.x), step(dir.y));
+        // On ne s'éloigne pas de la feuille de plus d'une marge ; la page infinie reste libre vers le bas.
+        let margin = EDGE_OVERSCROLL_PX / self.view.zoom;
+        let view_size = rect.size() / self.view.zoom;
+        let lo = Vec2::new(self.sheet.min.x - margin, self.sheet.min.y - margin);
+        let hi = Vec2::new(
+            self.sheet.max.x + margin - view_size.x,
+            if cx.tools.infinite_page {
+                f32::INFINITY
+            } else {
+                self.sheet.max.y + margin - view_size.y
+            },
+        );
+        for axis in 0..2 {
+            let (old, new) = (before[axis], &mut next[axis]);
+            if *new > old {
+                *new = new.min(hi[axis].max(old));
+            } else {
+                *new = new.max(lo[axis].min(old));
+            }
+        }
+        if next == before {
+            return;
+        }
+        self.view.offset = next;
+        // Le stylet n'a pas bougé à l'écran, mais la page, si : le trait continue sous la pointe.
+        let origin = rect.min;
+        self.on_move(pos, pressure, origin, cx);
     }
 
     /// Reconnaît la forme d'un trait quand le stylet reste immobile, trait posé.
@@ -934,10 +1022,12 @@ impl Canvas {
                     }
                 }
                 self.on_down(source, pos, pressure, action, origin, cx);
+                self.pen_screen = Some((pos, pressure));
             }
             Event::Move(source, pos, pressure) => {
                 if self.gesture.source() == Some(source) {
                     self.on_move(pos, pressure, origin, cx);
+                    self.pen_screen = Some((pos, pressure));
                 }
             }
             Event::Up(source, pos) => {

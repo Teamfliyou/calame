@@ -309,6 +309,9 @@ impl CalameApp {
         if let Some(text) = read(self, "finger-pan") {
             self.tools.input.finger_pan = Some(text == "1");
         }
+        if let Some(level) = read(self, "edge-scroll").and_then(|t| t.parse::<u8>().ok()) {
+            self.tools.input.edge_scroll = level.min(3);
+        }
         if let Some(text) = read(self, "pen-seen") {
             self.tools.input.pen_seen = text == "1";
         }
@@ -843,6 +846,10 @@ impl CalameApp {
             Command::SetFingerPan(on) => {
                 self.tools.input.finger_pan = Some(on);
                 self.save_setting("finger-pan", if on { "1" } else { "0" });
+            }
+            Command::SetEdgeScroll(level) => {
+                self.tools.input.edge_scroll = level;
+                self.save_setting("edge-scroll", &level.to_string());
             }
             Command::SetPenButton(second, action) => {
                 let (slot, key) = if second {

@@ -83,6 +83,9 @@ pub struct InputPrefs {
     pub first_button: PenAction,
     /// Second bouton du stylet, ou clic molette.
     pub second_button: PenAction,
+    /// Défilement automatique près du bord de l'écran pendant qu'on écrit : 0 = désactivé,
+    /// puis 1 (lent), 2 (normal), 3 (rapide).
+    pub edge_scroll: u8,
 }
 
 impl Default for InputPrefs {
@@ -93,11 +96,23 @@ impl Default for InputPrefs {
             pen_seen: false,
             first_button: PenAction::Eraser,
             second_button: PenAction::Pan,
+            edge_scroll: 2,
         }
     }
 }
 
 impl InputPrefs {
+    pub const EDGE_SCROLL_LEVELS: [u8; 4] = [0, 1, 2, 3];
+
+    pub fn edge_scroll_label_key(level: u8) -> &'static str {
+        match level {
+            0 => "edge-scroll-off",
+            1 => "edge-scroll-slow",
+            3 => "edge-scroll-fast",
+            _ => "edge-scroll-normal",
+        }
+    }
+
     /// Un doigt seul déplace-t-il la page (au lieu d'écrire) ?
     pub fn finger_pans(&self) -> bool {
         // Hors de Windows, rien ne distingue un stylet d'un doigt : le contact doit écrire.

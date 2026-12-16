@@ -30,6 +30,7 @@ pub enum Command {
     SetPalmRejection(bool),
     /// Le doigt seul déplace la page au lieu d'écrire : à enregistrer.
     SetFingerPan(bool),
+    SetEdgeScroll(u8),
     /// Action du premier (`false`) ou du second (`true`) bouton du stylet : à enregistrer.
     SetPenButton(bool, PenAction),
     /// Ouvre la fenêtre des raccourcis des outils.
@@ -222,6 +223,21 @@ pub fn input_items(ui: &mut Ui, input: InputPrefs, commands: &mut Vec<Command>) 
             commands.push(Command::SetFingerPan(pans));
         }
     }
+    ui.menu_button(t("edge-scroll"), |ui| {
+        ui.label(t("edge-scroll-hint"));
+        for level in InputPrefs::EDGE_SCROLL_LEVELS {
+            if ui
+                .selectable_label(
+                    input.edge_scroll == level,
+                    t(InputPrefs::edge_scroll_label_key(level)),
+                )
+                .clicked()
+            {
+                commands.push(Command::SetEdgeScroll(level));
+                ui.close();
+            }
+        }
+    });
     ui.menu_button(t("pen-buttons"), |ui| {
         for (second, current, key) in [
             (false, input.first_button, "pen-button-first"),

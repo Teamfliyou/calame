@@ -3,6 +3,15 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), et le projet suit le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.10.0]
+
+### Ajouté
+- **Défilement au bord de l'écran** : en écrivant près d'un bord, la page défile toute seule dans
+  cette direction, sans toucher au pavé tactile. La vitesse croît avec la proximité du bord, un
+  simple frôlement ne déclenche rien, et le trait se prolonge sous le stylet pendant le défilement.
+  Le menu « Défilement au bord de l'écran » (Réglages ou menu **…**) règle la vitesse : désactivé,
+  lent, normal (par défaut) ou rapide.
+
 ## [1.9.0]
 
 ### Ajouté
