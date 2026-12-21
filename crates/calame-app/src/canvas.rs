@@ -1371,7 +1371,20 @@ impl Canvas {
                     *tap = None;
                 }
                 // Une forme déjà reconnue pendant le maintien fige le trait jusqu'au relâchement.
-                if snapped.is_some() {
+                // Une droite reste ajustable : son extrémité suit le stylet, calée tous les 15°.
+                if let Some(shape) = snapped {
+                    if shape.kind == ShapeKind::Line {
+                        if let Some(first) = shape.stroke.points.first().copied() {
+                            let end = snap_angle(first.pos, p);
+                            shape.stroke.points = vec![
+                                first,
+                                StrokePoint {
+                                    pos: end,
+                                    ..first
+                                },
+                            ];
+                        }
+                    }
                     return;
                 }
                 if anchor.distance(p) > HOLD_SLOP_PX / view.zoom {
@@ -2012,6 +2025,22 @@ fn corners_of(r: Rect2) -> [Point2; 4] {
 }
 
 /// Points régulièrement espacés de `step` entre `from` (exclu) et `to` (inclus).
+/// Extrémité `to` d'une droite partant de `from`, calée sur le multiple de 15° voisin (à 3° près).
+fn snap_angle(from: Point2, to: Point2) -> Point2 {
+    let (dx, dy) = (to.x - from.x, to.y - from.y);
+    let len = dx.hypot(dy);
+    if len <= f32::EPSILON {
+        return to;
+    }
+    let step = 15.0_f32.to_radians();
+    let angle = dy.atan2(dx);
+    let snapped = (angle / step).round() * step;
+    if (angle - snapped).abs() > 3.0_f32.to_radians() {
+        return to;
+    }
+    Point2::new(from.x + len * snapped.cos(), from.y + len * snapped.sin())
+}
+
 fn sweep(from: Point2, to: Point2, step: f32) -> impl Iterator<Item = Point2> {
     let n = (from.distance(to) / step.max(0.5)).ceil().max(1.0) as usize;
     (1..=n).map(move |k| from.lerp(to, k as f32 / n as f32))

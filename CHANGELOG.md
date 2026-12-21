@@ -3,6 +3,12 @@
 Le format suit [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/), et le projet suit le
 [versionnage sémantique](https://semver.org/lang/fr/).
 
+## [1.10.1]
+
+### Modifié
+- Une droite reconnue pendant un maintien reste ajustable : son extrémité suit le stylet jusqu'au
+  relâchement, et se cale tous les 15°.
+
 ## [1.10.0]
 
 ### Ajouté
